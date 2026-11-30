@@ -1,17 +1,19 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Search, MapPin, RotateCcw, ArrowRight } from 'lucide-react';
 import { HousingEstate } from '../types';
-import { apiFetch } from '../utils/api';
 import { formatRupiah } from '../utils/format';
 import { LeafletMap } from '../components/LeafletMap';
+import { filterEstates, getBangkaFallbackEstates } from '../utils/estateData';
+import { fetchBangkaEstates } from '../utils/estateApi';
 
 interface MapPageProps {
   onViewDetail: (id: number) => void;
 }
 
 export function MapPage({ onViewDetail }: MapPageProps) {
-  const [estates, setEstates] = useState<HousingEstate[]>([]);
+  const [estates, setEstates] = useState<HousingEstate[]>(() => getBangkaFallbackEstates());
   const [loading, setLoading] = useState(true);
+  const [dataNotice, setDataNotice] = useState('Menampilkan data pratinjau lokasi perumahan di Pulau Bangka.');
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const [locationQuery, setLocationQuery] = useState('');
@@ -20,16 +22,25 @@ export function MapPage({ onViewDetail }: MapPageProps) {
 
   const loadMapEstates = useCallback(async (q = '', max = '', type = '') => {
     setLoading(true);
+    setDataNotice('');
     try {
       const params = new URLSearchParams();
       if (q.trim()) params.set('q', q.trim());
       if (max.trim()) params.set('maxPrice', max.trim());
       if (type.trim()) params.set('type', type.trim());
-      const data = await apiFetch<HousingEstate[]>(`/api/estates?${params.toString()}`);
-      setEstates(data);
+      const bangkaEstates = await fetchBangkaEstates(params);
+      if (bangkaEstates.length === 0) {
+        setEstates(getBangkaFallbackEstates({ q, maxPrice: max, type }));
+        setDataNotice('Data perumahan Pulau Bangka belum tersedia dari API. Menampilkan data pratinjau.');
+      } else {
+        setEstates(filterEstates(bangkaEstates, { q, maxPrice: max, type }));
+      }
       setSelectedId(null);
-    } catch {
-      setEstates([]);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'API belum dapat dihubungi.';
+      setEstates(getBangkaFallbackEstates({ q, maxPrice: max, type }));
+      setSelectedId(null);
+      setDataNotice(`Backend belum merespons. Menampilkan data pratinjau Pulau Bangka. (${message})`);
     } finally {
       setLoading(false);
     }
@@ -60,13 +71,19 @@ export function MapPage({ onViewDetail }: MapPageProps) {
             Peta Persebaran Perumahan
           </h1>
           <p className="text-sm text-[#4A3025]/75">
-            Klik penanda rumah berwarna cokelat pada peta atau pilih perumahan dari daftar untuk melihat lokasi serta detail harga.
+            Jelajahi lokasi perumahan di Pangkalpinang, Sungailiat, Balunijuk, Pagarawan, Merawang, dan wilayah Pulau Bangka lainnya. Peta dimulai dari sekitar Pangkalpinang.
           </p>
         </div>
         <p className="text-xs font-medium text-[#8B634B] tabular-nums">
           {estates.length} lokasi perumahan ditampilkan
         </p>
       </div>
+
+      {dataNotice && (
+        <div role="status" className="bg-[#FFF8E8] rounded-xl border border-[#E6D5C3] p-4 text-sm text-[#674B36]">
+          {dataNotice}
+        </div>
+      )}
 
       {/* Bilah Pencarian & Penyaring Peta */}
       <form onSubmit={handleFilterSubmit} className="bg-white rounded-xl border border-[#E6D5C3] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
@@ -79,7 +96,7 @@ export function MapPage({ onViewDetail }: MapPageProps) {
             type="text"
             value={locationQuery}
             onChange={(e) => setLocationQuery(e.target.value)}
-            placeholder="Contoh: Jakarta, Bandung, Kemang..."
+            placeholder="Contoh: Pangkalpinang, Balunijuk, Pagarawan, Merawang"
             className="w-full px-3 py-2 text-sm rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/35 text-[#4A3025] focus:outline-none focus:border-[#8B634B]"
           />
         </div>
@@ -170,12 +187,12 @@ export function MapPage({ onViewDetail }: MapPageProps) {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <h3 className="font-display text-base font-semibold text-[#4A3025]">
-                          {estate.name}
+                          {estate.name || 'Hunian Pulau Bangka'}
                         </h3>
                         <MapPin className={`w-4 h-4 shrink-0 mt-0.5 ${isSelected ? 'text-[#4A3025]' : 'text-[#8B634B]'}`} />
                       </div>
                       <p className="text-xs text-[#4A3025]/70 line-clamp-1">
-                        {estate.address}, {estate.city}
+                        {estate.address || estate.city || 'Pulau Bangka'}
                       </p>
                       <p className="text-xs font-semibold text-[#8B634B] tabular-nums">
                         Mulai {formatRupiah(estate.min_price)}
@@ -184,7 +201,7 @@ export function MapPage({ onViewDetail }: MapPageProps) {
 
                     <div className="mt-2.5 flex items-center justify-between text-xs">
                       <span className="font-mono-num text-[#4A3025]/55">
-                        {estate.latitude.toFixed(4)}, {estate.longitude.toFixed(4)}
+                        {Number(estate.latitude || 0).toFixed(4)}, {Number(estate.longitude || 0).toFixed(4)}
                       </span>
                       <button
                         type="button"

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { EstateDetail } from '../types';
 import { apiFetch } from '../utils/api';
+import { getBangkaFallbackEstate, normalizeBangkaEstate } from '../utils/estateData';
 import { formatRupiah } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { LeafletMap } from '../components/LeafletMap';
@@ -36,6 +37,7 @@ export function EstateDetailPage({
   const [estate, setEstate] = useState<EstateDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [dataNotice, setDataNotice] = useState('');
   const [favLoading, setFavLoading] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [imgError, setImgError] = useState(false);
@@ -43,18 +45,30 @@ export function EstateDetailPage({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setEstate(null);
     setError('');
+    setDataNotice('');
     setFeedback('');
-    apiFetch<EstateDetail>(`/api/estates/${estateId}`)
-      .then((data) => {
+    setImgError(false);
+    const loadEstate = async () => {
+      try {
+        const payload = await apiFetch<unknown>(`/homefinder-api/estates/${estateId}`);
+        const data = normalizeBangkaEstate(payload);
+        if (!data) throw new Error('Data detail perumahan tidak memiliki koordinat atau format yang valid.');
         if (active) setEstate(data);
-      })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Gagal memuat detail perumahan.');
-      })
-      .finally(() => {
+      } catch (err) {
+        const preview = getBangkaFallbackEstate(estateId);
+        if (active && preview) {
+          setEstate(preview);
+          setDataNotice('Data pratinjau HomeFinder ditampilkan karena detail belum tersedia dari API.');
+        } else if (active) {
+          setError(err instanceof Error ? err.message : 'Gagal memuat detail perumahan.');
+        }
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    };
+    void loadEstate();
     return () => {
       active = false;
     };
@@ -130,6 +144,11 @@ export function EstateDetailPage({
       {feedback && (
         <div className="bg-white border border-[#8B634B] text-[#4A3025] px-4 py-3 rounded-xl text-sm">
           {feedback}
+        </div>
+      )}
+      {dataNotice && (
+        <div role="status" className="bg-[#FFF8E8] border border-[#E6D5C3] text-[#674B36] px-4 py-3 rounded-xl text-sm">
+          {dataNotice}
         </div>
       )}
 
@@ -265,10 +284,12 @@ export function EstateDetailPage({
                       <BedDouble className="w-3.5 h-3.5 text-[#8B634B]" />
                       <span className="tabular-nums">{unit.bedrooms} Kamar Tidur</span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Bath className="w-3.5 h-3.5 text-[#8B634B]" />
-                      <span className="tabular-nums">{unit.bathrooms} Kamar Mandi</span>
-                    </div>
+                    {unit.bathrooms > 0 && (
+                      <div className="flex items-center gap-2">
+                        <Bath className="w-3.5 h-3.5 text-[#8B634B]" />
+                        <span className="tabular-nums">{unit.bathrooms} Kamar Mandi</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               );

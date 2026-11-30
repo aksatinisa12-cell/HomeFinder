@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Search, RotateCcw } from 'lucide-react';
 import { HousingEstate } from '../types';
-import { apiFetch } from '../utils/api';
 import { EstateCard } from '../components/EstateCard';
+import { filterEstates, getBangkaFallbackEstates } from '../utils/estateData';
+import { fetchBangkaEstates } from '../utils/estateApi';
 
 interface SearchPageProps {
   initialQuery?: string;
@@ -19,7 +20,7 @@ export function SearchPage({ initialQuery = '', onViewDetail }: SearchPageProps)
 
   const [estates, setEstates] = useState<HousingEstate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [dataNotice, setDataNotice] = useState('');
 
   const fetchEstates = useCallback(
     async (overrides?: {
@@ -31,7 +32,7 @@ export function SearchPage({ initialQuery = '', onViewDetail }: SearchPageProps)
       st?: string;
     }) => {
       setLoading(true);
-      setError('');
+      setDataNotice('');
       try {
         const params = new URLSearchParams();
         const qVal = overrides ? overrides.q ?? '' : nameQuery;
@@ -48,10 +49,32 @@ export function SearchPage({ initialQuery = '', onViewDetail }: SearchPageProps)
         if (typeVal.trim()) params.set('type', typeVal.trim());
         if (stVal.trim()) params.set('status', stVal.trim());
 
-        const data = await apiFetch<HousingEstate[]>(`/api/estates?${params.toString()}`);
-        setEstates(data);
+        const filters = {
+          q: qVal,
+          location: locVal,
+          minPrice: minVal,
+          maxPrice: maxVal,
+          type: typeVal,
+          status: stVal,
+        };
+        const bangkaEstates = await fetchBangkaEstates(params);
+        if (bangkaEstates.length === 0) {
+          setEstates(getBangkaFallbackEstates(filters));
+          setDataNotice('Data perumahan Pulau Bangka belum tersedia dari API. Menampilkan data pratinjau.');
+        } else {
+          setEstates(filterEstates(bangkaEstates, filters));
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Gagal memuat daftar perumahan.');
+        const message = err instanceof Error ? err.message : 'API belum dapat dihubungi.';
+        setEstates(getBangkaFallbackEstates({
+          q: overrides ? overrides.q ?? '' : nameQuery,
+          location: overrides ? overrides.loc ?? '' : location,
+          minPrice: overrides ? overrides.min ?? '' : minPrice,
+          maxPrice: overrides ? overrides.max ?? '' : maxPrice,
+          type: overrides ? overrides.type ?? '' : houseType,
+          status: overrides ? overrides.st ?? '' : status,
+        }));
+        setDataNotice(`Backend belum merespons. Menampilkan data pratinjau Pulau Bangka. (${message})`);
       } finally {
         setLoading(false);
       }
@@ -94,7 +117,7 @@ export function SearchPage({ initialQuery = '', onViewDetail }: SearchPageProps)
           Cari Perumahan
         </h1>
         <p className="text-sm sm:text-base text-[#4A3025]/75 max-w-2xl">
-          Saring daftar perumahan berdasarkan nama, lokasi kota, rentang harga, tipe rumah, serta status ketersediaan unit.
+          Cari hunian di Pulau Bangka berdasarkan nama, kota, rentang harga, tipe rumah, dan ketersediaan unit.
         </p>
       </div>
 
@@ -124,7 +147,7 @@ export function SearchPage({ initialQuery = '', onViewDetail }: SearchPageProps)
               type="text"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              placeholder="Contoh: Bandung, Jakarta, Sleman"
+              placeholder="Contoh: Pangkalpinang, Sungailiat, Balunijuk, Merawang"
               className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/35 text-[#4A3025] focus:outline-none focus:border-[#8B634B]"
             />
           </div>
@@ -218,9 +241,9 @@ export function SearchPage({ initialQuery = '', onViewDetail }: SearchPageProps)
       </form>
 
       {/* Hasil Pencarian */}
-      {error && (
-        <div className="bg-white rounded-xl border border-red-300 p-4 text-sm text-red-800">
-          {error}
+      {dataNotice && (
+        <div role="status" className="bg-[#FFF8E8] rounded-xl border border-[#E6D5C3] p-4 text-sm text-[#674B36]">
+          {dataNotice}
         </div>
       )}
 

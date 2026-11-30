@@ -36,13 +36,29 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     credentials: 'include',
   });
 
-  const data = await response.json().catch(() => ({}));
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new Error(
+        `Server mengembalikan respons bukan JSON (HTTP ${response.status}). Periksa konfigurasi API.`,
+      );
+    }
+    data = null;
+  }
+
   if (!response.ok) {
     const errMsg =
-      typeof data?.error === 'string' && data.error.trim().length > 0
+      typeof data === 'object' &&
+      data !== null &&
+      'error' in data &&
+      typeof data.error === 'string' &&
+      data.error.trim().length > 0
         ? data.error
-        : 'Terjadi kesalahan saat memproses permintaan.';
+        : `Terjadi kesalahan saat memproses permintaan (HTTP ${response.status}).`;
     throw new Error(errMsg);
   }
+
   return data as T;
 }

@@ -1,0 +1,239 @@
+import { EstateDetail, Facility, HousingEstate, HouseUnit } from '../types';
+import { bangkaPreviewEstates } from '../data/bangkaEstates';
+
+type EstateFilters = {
+  q?: string;
+  location?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  type?: string;
+  status?: string;
+};
+
+type UnknownRecord = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is UnknownRecord =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const asText = (...values: unknown[]): string => {
+  const value = values.find((item) => typeof item === 'string' && item.trim());
+  return typeof value === 'string' ? value.trim() : '';
+};
+
+const asNumber = (...values: unknown[]): number | undefined => {
+  for (const value of values) {
+    if (value === null || value === undefined || value === '') continue;
+    const number = Number(value);
+    if (Number.isFinite(number)) return number;
+  }
+  return undefined;
+};
+
+function getCity(...values: string[]): string {
+  const text = values.join(' ').toLocaleLowerCase('id');
+  if (text.includes('pangkalpinang')) return 'Pangkalpinang';
+  if (text.includes('sungailiat')) return 'Sungailiat';
+  if (text.includes('balunijuk')) return 'Balunijuk';
+  if (text.includes('pagarawan')) return 'Pagarawan';
+  if (text.includes('merawang')) return 'Merawang';
+  if (text.includes('koba')) return 'Koba';
+  if (text.includes('muntok') || text.includes('mentok')) return 'Muntok';
+  return 'Pulau Bangka';
+}
+
+function normalizeUnit(value: unknown, estateId: number, index: number): HouseUnit | null {
+  if (!isRecord(value)) return null;
+  const rawTypeName = asText(value.type_name, value.tipe_rumah);
+  if (!rawTypeName) return null;
+  const typeName = /^\d+$/.test(rawTypeName) ? `Tipe ${rawTypeName}` : rawTypeName;
+
+  const statusText = asText(value.availability_status, value.status_unit);
+  const normalizedStatus = statusText.toLocaleLowerCase('id');
+  const availabilityStatus: HouseUnit['availability_status'] =
+    normalizedStatus === 'terbatas'
+      ? 'Terbatas'
+      : normalizedStatus === 'terjual habis'
+        ? 'Terjual Habis'
+        : 'Tersedia';
+
+  return {
+    id: asNumber(value.id, value.id_unit) ?? index + 1,
+    estate_id: asNumber(value.estate_id, value.id_perumahan) ?? estateId,
+    type_name: typeName,
+    price: asNumber(value.price, value.harga) ?? 0,
+    land_area: asNumber(value.land_area, value.luas_tanah) ?? 0,
+    building_area: asNumber(value.building_area, value.luas_bangunan) ?? 0,
+    bedrooms: asNumber(value.bedrooms, value.jumlah_kamar) ?? 0,
+    bathrooms: asNumber(value.bathrooms, value.jumlah_kamar_mandi) ?? 0,
+    availability_status: availabilityStatus,
+    stock: asNumber(value.stock, value.stok) ?? 0,
+    created_at: asText(value.created_at),
+  };
+}
+
+function normalizeFacility(value: unknown, estateId: number, index: number): Facility | null {
+  if (!isRecord(value)) return null;
+  const name = asText(value.name, value.nama_fasilitas);
+  if (!name) return null;
+
+  return {
+    id: asNumber(value.id, value.id_fasilitas) ?? index + 1,
+    estate_id: asNumber(value.estate_id, value.id_perumahan) ?? estateId,
+    name,
+    category: asText(value.category, value.jenis_fasilitas) || 'Fasilitas',
+    description: asText(value.description, value.deskripsi, value.alamat),
+  };
+}
+
+function normalizeEstate(value: unknown): HousingEstate | null {
+  if (!isRecord(value)) return null;
+  const id = asNumber(value.id, value.id_perumahan);
+  const latitude = asNumber(value.latitude);
+  const longitude = asNumber(value.longitude);
+  const name = asText(value.name, value.nama_perumahan);
+  if (id === undefined || latitude === undefined || longitude === undefined || !name) return null;
+
+  const address = asText(value.address, value.alamat);
+  const city = getCity(asText(value.city, value.kota), address);
+  const units = Array.isArray(value.units)
+    ? value.units
+        .map((unit, index) => normalizeUnit(unit, id, index))
+        .filter((unit): unit is HouseUnit => unit !== null)
+    : [];
+  const rawFacilities = value.facilities ?? value.fasilitas;
+  const facilities = Array.isArray(rawFacilities)
+    ? rawFacilities
+        .map((facility, index) => normalizeFacility(facility, id, index))
+        .filter((facility): facility is Facility => facility !== null)
+    : [];
+
+  const listedTypes = asText(value.unit_types, value.tipe_rumah_list)
+    .split(/[·,]/)
+    .map((type) => type.trim())
+    .map((type) => (/^\d+$/.test(type) ? `Tipe ${type}` : type))
+    .filter(Boolean);
+  const unitTypes = units.map((unit) => unit.type_name);
+  const facilitiesList = asText(value.facilities_list, value.fasilitas_list);
+  if (facilities.length === 0 && facilitiesList) {
+    facilitiesList.split(/[·,]/).forEach((facility, index) => {
+      const name = facility.trim();
+      if (name) facilities.push({ id: index + 1, estate_id: id, name, category: 'Fasilitas', description: '' });
+    });
+  }
+
+  const minPrice = asNumber(value.min_price, value.harga_mulai, value.harga) ??
+    (units.length ? Math.min(...units.map((unit) => unit.price)) : undefined);
+  const maxPrice = asNumber(value.max_price, value.harga_maksimum) ??
+    (units.length ? Math.max(...units.map((unit) => unit.price)) : minPrice);
+  const rawStatus = asText(value.availability_summary, value.status_unit).toLocaleLowerCase('id');
+  const status =
+    rawStatus === 'tersedia' ? 'Tersedia' :
+    rawStatus === 'terbatas' ? 'Terbatas' :
+    rawStatus === 'terjual habis' ? 'Terjual Habis' : '';
+  const availabilitySummary: HousingEstate['availability_summary'] =
+    status ||
+    (units.some((unit) => unit.availability_status === 'Tersedia') || (asNumber(value.unit_tersedia) ?? 0) > 0
+      ? 'Tersedia'
+      : (asNumber(value.unit_terbatas) ?? 0) > 0
+        ? 'Terbatas'
+        : 'Terjual Habis');
+  const isBangkaCoordinates =
+    latitude >= -3.6 && latitude <= -1.0 && longitude >= 104.7 && longitude <= 107.5;
+  if (!isBangkaCoordinates) return null;
+
+  return {
+    id,
+    developer_id: asNumber(value.developer_id, value.id_developer) ?? 0,
+    developer_name: asText(value.developer_name, value.nama_developer) || 'Pengembang belum tersedia',
+    developer_phone: asText(value.developer_phone, value.no_hp_developer, value.no_hp),
+    developer_email: asText(value.developer_email, value.email_developer, value.email),
+    name,
+    address: address || city,
+    city,
+    description: asText(value.description, value.deskripsi),
+    latitude,
+    longitude,
+    image_url: asText(value.image_url, value.foto),
+    is_featured: asNumber(value.is_featured) ?? 0,
+    created_at: asText(value.created_at),
+    min_price: minPrice,
+    max_price: maxPrice,
+    unit_types: [...new Set([...unitTypes, ...listedTypes])].join(' · ') || undefined,
+    availability_summary: availabilitySummary,
+    units_count: asNumber(value.units_count, value.jumlah_unit) ?? units.length,
+    facilities_count: asNumber(value.facilities_count, value.jumlah_fasilitas) ?? facilities.length,
+    units,
+    facilities,
+    is_fallback: false,
+  };
+}
+
+export function normalizeBangkaEstates(payload: unknown): HousingEstate[] {
+  const records = Array.isArray(payload)
+    ? payload
+    : isRecord(payload) && Array.isArray(payload.data)
+      ? payload.data
+      : [];
+  return records
+    .map(normalizeEstate)
+    .filter((estate): estate is HousingEstate => estate !== null);
+}
+
+export function normalizeBangkaEstate(payload: unknown): EstateDetail | null {
+  const estate = normalizeEstate(payload);
+  if (!estate) return null;
+
+  return {
+    ...estate,
+    units: estate.units ?? [],
+    facilities: estate.facilities ?? [],
+    is_favorite: isRecord(payload) && payload.is_favorite === true,
+  };
+}
+
+export function getBangkaFallbackEstate(id: number): EstateDetail | null {
+  const estate = bangkaPreviewEstates.find((item) => item.id === id);
+  if (!estate) return null;
+
+  return {
+    ...estate,
+    units: estate.units ?? [],
+    facilities: estate.facilities ?? [],
+    is_favorite: false,
+  };
+}
+
+export function filterEstates(estates: HousingEstate[], filters: EstateFilters): HousingEstate[] {
+  const query = filters.q?.trim().toLocaleLowerCase('id');
+  const location = filters.location?.trim().toLocaleLowerCase('id');
+  const rawType = filters.type?.trim().toLocaleLowerCase('id');
+  const type = rawType?.replace(/^tipe\s*/, '') || rawType;
+  const minPrice = filters.minPrice ? Number(filters.minPrice) : undefined;
+  const maxPrice = filters.maxPrice ? Number(filters.maxPrice) : undefined;
+
+  return estates.filter((estate) => {
+    const searchable = [
+      estate.name,
+      estate.address,
+      estate.city,
+      estate.developer_name,
+      estate.description,
+      estate.unit_types,
+      ...(estate.units ?? []).map((unit) => unit.type_name),
+      ...(estate.facilities ?? []).map((facility) => facility.name),
+    ].join(' ').toLocaleLowerCase('id');
+    if (query && !searchable.includes(query)) return false;
+    if (location && !`${estate.city} ${estate.address}`.toLocaleLowerCase('id').includes(location)) return false;
+    if (type && !`${estate.unit_types ?? ''} ${(estate.units ?? []).map((unit) => unit.type_name).join(' ')}`
+      .toLocaleLowerCase('id').includes(type)) return false;
+    if (minPrice !== undefined && (estate.max_price ?? estate.min_price ?? 0) < minPrice) return false;
+    if (maxPrice !== undefined && (estate.min_price ?? 0) > maxPrice) return false;
+    if (filters.status && estate.availability_summary !== filters.status &&
+        !(estate.units ?? []).some((unit) => unit.availability_status === filters.status)) return false;
+    return true;
+  });
+}
+
+export function getBangkaFallbackEstates(filters: EstateFilters = {}): HousingEstate[] {
+  return filterEstates(bangkaPreviewEstates, filters);
+}

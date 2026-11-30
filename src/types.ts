@@ -64,6 +64,9 @@ export interface HousingEstate {
   availability_summary?: string;
   units_count?: number;
   facilities_count?: number;
+  units?: HouseUnit[];
+  facilities?: Facility[];
+  is_fallback?: boolean;
 }
 
 export interface EstateDetail extends HousingEstate {

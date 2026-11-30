@@ -32,11 +32,18 @@ npm run dev
 
 Buka alamat Vite yang ditampilkan (biasanya `http://localhost:5173`). API berjalan di `http://localhost:4000`; Vite meneruskan permintaan `/api` ke API tersebut.
 
+## Pencarian dan peta Pulau Bangka
+
+Halaman Cari Perumahan dan Peta Perumahan mengambil data katalog melalui `/homefinder-api`, yang diteruskan Vite ke API `localhost:4000`. Endpoint daftar mengembalikan data perumahan beserta array `units` dan `fasilitas`, dengan pagination 100 per halaman; UI memuat semua halaman dan menormalkan kolom SQL sebelum ditampilkan. Filter mendukung kata kunci, lokasi, tipe/status unit, dan rentang harga. Hasil di luar batas koordinat Pulau Bangka tidak ditampilkan. Jika API gagal atau belum memiliki data di wilayah tersebut, halaman memakai data pratinjau yang ditandai sebagai contoh untuk Pangkalpinang, Sungailiat, Koba, dan Muntok. Peta dimulai dari sekitar Pangkalpinang.
+
+Untuk UI HomeFinder di root proyek, jalankan `npx vite --host localhost --port 5173` dari terminal root dan jalankan API MySQL di terminal lain dari folder `backend/` dengan `npm run dev`. Buka atau muat ulang `http://localhost:5173`.
+
 ## Fitur saat ini
 
 - Pencarian perumahan berdasarkan nama atau lokasi.
-- Filter tipe rumah, harga maksimal, dan jumlah kamar; pengurutan harga/nama.
+- Filter tipe dan status unit, rentang harga, lokasi, dan kata kunci.
 - Kartu ringkasan harga awal dan unit, detail tipe rumah, fasilitas, lokasi peta, dan kontak developer.
+- API katalog dengan pagination dan endpoint detail perumahan beserta unit serta fasilitasnya.
 - Favorit tersimpan di browser menggunakan localStorage.
 - Mode pratinjau dengan indikator saat API/database belum tersedia.
 - Endpoint `GET /api/health`, `GET /api/estates`, dan `GET /api/estates/:id`.
@@ -51,6 +58,6 @@ Skema relasionalnya konsisten untuk katalog dan mempunyai relasi foreign key yan
 - Indeks untuk kolom yang sering difilter (misalnya harga, tipe, status unit, dan koordinat); status unit sebaiknya memakai nilai yang tervalidasi.
 - Login/registrasi, kata sandi yang disimpan sebagai hash, dan otorisasi admin untuk pengelolaan katalog.
 - Alur inquiry yang mengharuskan pengguna masuk, notifikasi, serta status tindak lanjut.
-- Pagination dan pengujian lebih lanjut saat volume data katalog bertambah.
+- Pengujian tambahan dan optimasi indeks saat volume data katalog bertambah.
 
 PDF proposal terlampir berupa dokumen berbasis gambar, sehingga isi teksnya tidak dapat diverifikasi dari lingkungan ini; penilaian di atas didasarkan pada dump SQL yang diberikan.
