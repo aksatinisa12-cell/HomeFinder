@@ -29,6 +29,33 @@ const asNumber = (...values: unknown[]): number | undefined => {
   return undefined;
 };
 
+export function normalizeBangkaCoordinates(
+  latitudeValue: unknown,
+  longitudeValue: unknown,
+): { latitude: number; longitude: number } | null {
+  const parseCoordinate = (value: unknown): number | undefined => {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+    if (typeof value !== 'string' || value.trim() === '') return undefined;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : undefined;
+  };
+
+  const latitude = parseCoordinate(latitudeValue);
+  const longitude = parseCoordinate(longitudeValue);
+  if (
+    latitude === undefined ||
+    longitude === undefined ||
+    latitude < -3.6 ||
+    latitude > -1.0 ||
+    longitude < 104.7 ||
+    longitude > 107.5
+  ) {
+    return null;
+  }
+
+  return { latitude, longitude };
+}
+
 function getCity(...values: string[]): string {
   const text = values.join(' ').toLocaleLowerCase('id');
   if (text.includes('pangkalpinang')) return 'Pangkalpinang';
@@ -43,16 +70,25 @@ function getCity(...values: string[]): string {
 
 function normalizeUnit(value: unknown, estateId: number, index: number): HouseUnit | null {
   if (!isRecord(value)) return null;
-  const rawTypeName = asText(value.type_name, value.tipe_rumah);
+  const numericType = typeof value.tipe_rumah === 'number' && Number.isFinite(value.tipe_rumah)
+    ? String(value.tipe_rumah)
+    : typeof value.type_name === 'number' && Number.isFinite(value.type_name)
+      ? String(value.type_name)
+      : '';
+  const rawTypeName = asText(value.type_name, value.tipe_rumah, numericType);
   if (!rawTypeName) return null;
   const typeName = /^\d+$/.test(rawTypeName) ? `Tipe ${rawTypeName}` : rawTypeName;
 
   const statusText = asText(value.availability_status, value.status_unit);
   const normalizedStatus = statusText.toLocaleLowerCase('id');
   const availabilityStatus: HouseUnit['availability_status'] =
-    normalizedStatus === 'terbatas'
+    normalizedStatus === 'terbatas' || normalizedStatus === 'limited' || normalizedStatus === 'indent'
       ? 'Terbatas'
-      : normalizedStatus === 'terjual habis'
+      : normalizedStatus === 'terjual habis' ||
+          normalizedStatus === 'terjual' ||
+          normalizedStatus === 'habis' ||
+          normalizedStatus === 'sold' ||
+          normalizedStatus === 'sold out'
         ? 'Terjual Habis'
         : 'Tersedia';
 
@@ -88,10 +124,10 @@ function normalizeFacility(value: unknown, estateId: number, index: number): Fac
 function normalizeEstate(value: unknown): HousingEstate | null {
   if (!isRecord(value)) return null;
   const id = asNumber(value.id, value.id_perumahan);
-  const latitude = asNumber(value.latitude);
-  const longitude = asNumber(value.longitude);
+  const coordinates = normalizeBangkaCoordinates(value.latitude, value.longitude);
   const name = asText(value.name, value.nama_perumahan);
-  if (id === undefined || latitude === undefined || longitude === undefined || !name) return null;
+  if (id === undefined || !coordinates || !name) return null;
+  const { latitude, longitude } = coordinates;
 
   const address = asText(value.address, value.alamat);
   const city = getCity(asText(value.city, value.kota), address);
@@ -137,10 +173,6 @@ function normalizeEstate(value: unknown): HousingEstate | null {
       : (asNumber(value.unit_terbatas) ?? 0) > 0
         ? 'Terbatas'
         : 'Terjual Habis');
-  const isBangkaCoordinates =
-    latitude >= -3.6 && latitude <= -1.0 && longitude >= 104.7 && longitude <= 107.5;
-  if (!isBangkaCoordinates) return null;
-
   return {
     id,
     developer_id: asNumber(value.developer_id, value.id_developer) ?? 0,
@@ -179,28 +211,37 @@ export function normalizeBangkaEstates(payload: unknown): HousingEstate[] {
     .filter((estate): estate is HousingEstate => estate !== null);
 }
 
-export function normalizeBangkaEstate(payload: unknown): EstateDetail | null {
-  const estate = normalizeEstate(payload);
-  if (!estate) return null;
-
+export function toEstateDetail(estate: HousingEstate, isFavorite = false): EstateDetail {
   return {
     ...estate,
     units: estate.units ?? [],
     facilities: estate.facilities ?? [],
-    is_favorite: isRecord(payload) && payload.is_favorite === true,
+    is_favorite: isFavorite,
   };
+}
+
+export function normalizeBangkaEstate(payload: unknown): EstateDetail | null {
+  const raw =
+    isRecord(payload) && isRecord(payload.data)
+      ? payload.data
+      : isRecord(payload) && isRecord(payload.estate)
+        ? payload.estate
+        : payload;
+  const estate = normalizeEstate(raw);
+  if (!estate) return null;
+
+  const isFavorite =
+    (isRecord(raw) && raw.is_favorite === true) ||
+    (isRecord(payload) && payload.is_favorite === true);
+
+  return toEstateDetail(estate, isFavorite);
 }
 
 export function getBangkaFallbackEstate(id: number): EstateDetail | null {
   const estate = bangkaPreviewEstates.find((item) => item.id === id);
   if (!estate) return null;
 
-  return {
-    ...estate,
-    units: estate.units ?? [],
-    facilities: estate.facilities ?? [],
-    is_favorite: false,
-  };
+  return toEstateDetail(estate, false);
 }
 
 export function filterEstates(estates: HousingEstate[], filters: EstateFilters): HousingEstate[] {

@@ -12,30 +12,45 @@ import {
   CheckCircle2,
   AlertCircle,
   XCircle,
+  Phone,
+  Mail,
+  Navigation,
 } from 'lucide-react';
-import { EstateDetail } from '../types';
+import { EstateDetail, HousingEstate } from '../types';
 import { apiFetch } from '../utils/api';
-import { getBangkaFallbackEstate, normalizeBangkaEstate } from '../utils/estateData';
+import {
+  getBangkaFallbackEstate,
+  normalizeBangkaEstate,
+  toEstateDetail,
+} from '../utils/estateData';
 import { formatRupiah } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
 import { LeafletMap } from '../components/LeafletMap';
 
 interface EstateDetailPageProps {
   estateId: number;
+  initialEstate?: HousingEstate | null;
+  backLabel?: string;
   onBack: () => void;
+  onViewDetail: (estateId: number, estate?: HousingEstate) => void;
   onContactDeveloper: (estateId: number) => void;
   onRequireAuth: () => void;
 }
 
 export function EstateDetailPage({
   estateId,
+  initialEstate,
+  backLabel = 'Kembali ke Daftar Perumahan',
   onBack,
+  onViewDetail,
   onContactDeveloper,
   onRequireAuth,
 }: EstateDetailPageProps) {
   const { user } = useAuth();
-  const [estate, setEstate] = useState<EstateDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [estate, setEstate] = useState<EstateDetail | null>(() =>
+    initialEstate && initialEstate.id === estateId ? toEstateDetail(initialEstate) : null,
+  );
+  const [loading, setLoading] = useState(() => !(initialEstate && initialEstate.id === estateId));
   const [error, setError] = useState('');
   const [dataNotice, setDataNotice] = useState('');
   const [favLoading, setFavLoading] = useState(false);
@@ -44,12 +59,16 @@ export function EstateDetailPage({
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setEstate(null);
+    const matchedInitial =
+      initialEstate && initialEstate.id === estateId ? toEstateDetail(initialEstate) : null;
+
+    setLoading(!matchedInitial);
+    setEstate(matchedInitial);
     setError('');
     setDataNotice('');
     setFeedback('');
     setImgError(false);
+
     const loadEstate = async () => {
       try {
         const payload = await apiFetch<unknown>(`/homefinder-api/estates/${estateId}`);
@@ -57,10 +76,14 @@ export function EstateDetailPage({
         if (!data) throw new Error('Data detail perumahan tidak memiliki koordinat atau format yang valid.');
         if (active) setEstate(data);
       } catch (err) {
-        const preview = getBangkaFallbackEstate(estateId);
-        if (active && preview) {
-          setEstate(preview);
-          setDataNotice('Data pratinjau HomeFinder ditampilkan karena detail belum tersedia dari API.');
+        const fallback = matchedInitial ?? getBangkaFallbackEstate(estateId);
+        if (active && fallback) {
+          setEstate(fallback);
+          setDataNotice(
+            matchedInitial
+              ? 'Menampilkan data perumahan yang dipilih karena API detail sedang tidak tersedia.'
+              : 'Data pratinjau HomeFinder ditampilkan karena detail belum tersedia dari API.',
+          );
         } else if (active) {
           setError(err instanceof Error ? err.message : 'Gagal memuat detail perumahan.');
         }
@@ -72,7 +95,7 @@ export function EstateDetailPage({
     return () => {
       active = false;
     };
-  }, [estateId, user]);
+  }, [estateId, initialEstate, user]);
 
   const handleToggleFavorite = async () => {
     if (!user) {
@@ -122,11 +145,16 @@ export function EstateDetailPage({
           className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-[#8B634B] text-white rounded-lg cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Kembali ke Daftar Perumahan
+          {backLabel}
         </button>
       </div>
     );
   }
+
+  const fullAddress =
+    estate.city && !estate.address.toLocaleLowerCase('id').includes(estate.city.toLocaleLowerCase('id'))
+      ? `${estate.address}, ${estate.city}`
+      : estate.address;
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-10 space-y-8">
@@ -137,7 +165,7 @@ export function EstateDetailPage({
           className="inline-flex items-center gap-2 text-sm font-medium text-[#8B634B] hover:text-[#4A3025] transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Kembali ke Daftar Perumahan
+          {backLabel}
         </button>
       </div>
 
@@ -173,7 +201,7 @@ export function EstateDetailPage({
 
         <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-xs font-medium text-[#8B634B]">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#8B634B]">
               <span>{estate.city}</span>
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1">
@@ -188,12 +216,38 @@ export function EstateDetailPage({
 
             <p className="text-sm text-[#4A3025]/80 flex items-start gap-2">
               <MapPin className="w-4 h-4 text-[#8B634B] shrink-0 mt-0.5" />
-              <span>{estate.address}, {estate.city}</span>
+              <span>{fullAddress}</span>
+            </p>
+
+            <p className="text-xs font-mono-num text-[#4A3025]/70 flex items-center gap-2">
+              <Navigation className="w-3.5 h-3.5 text-[#8B634B] shrink-0" />
+              <span>
+                Lat {estate.latitude.toFixed(5)}, Lng {estate.longitude.toFixed(5)}
+              </span>
             </p>
 
             <p className="text-sm text-[#4A3025]/80 leading-relaxed pt-2 border-t border-[#E6D5C3]/70">
-              {estate.description}
+              {estate.description || 'Deskripsi perumahan belum tersedia.'}
             </p>
+
+            <div className="rounded-xl bg-[#F5EFE6]/70 border border-[#E6D5C3]/80 p-3.5 space-y-1.5 text-xs text-[#4A3025]/85">
+              <p className="font-semibold text-[#4A3025] flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-[#8B634B]" />
+                Pengembang: {estate.developer_name || 'Pengembang belum tersedia'}
+              </p>
+              {estate.developer_phone && (
+                <p className="flex items-center gap-1.5 text-[#4A3025]/75 tabular-nums">
+                  <Phone className="w-3.5 h-3.5 text-[#8B634B]" />
+                  {estate.developer_phone}
+                </p>
+              )}
+              {estate.developer_email && (
+                <p className="flex items-center gap-1.5 text-[#4A3025]/75">
+                  <Mail className="w-3.5 h-3.5 text-[#8B634B]" />
+                  {estate.developer_email}
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="space-y-3 pt-4 border-t border-[#E6D5C3]/70">
@@ -337,6 +391,7 @@ export function EstateDetailPage({
           <LeafletMap
             estates={[estate]}
             selectedEstateId={estate.id}
+            onSelectEstateDetail={onViewDetail}
             heightClass="h-[360px]"
             zoom={15}
           />

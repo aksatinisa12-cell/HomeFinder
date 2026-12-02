@@ -34,7 +34,7 @@ Buka alamat Vite yang ditampilkan (biasanya `http://localhost:5173`). API berjal
 
 ## Pencarian dan peta Pulau Bangka
 
-Halaman Cari Perumahan dan Peta Perumahan mengambil data katalog melalui `/homefinder-api`, yang diteruskan Vite ke API `localhost:4000`. Endpoint daftar mengembalikan data perumahan beserta array `units` dan `fasilitas`, dengan pagination 100 per halaman; UI memuat semua halaman dan menormalkan kolom SQL sebelum ditampilkan. Filter mendukung kata kunci, lokasi, tipe/status unit, dan rentang harga. Hasil di luar batas koordinat Pulau Bangka tidak ditampilkan. Jika API gagal atau belum memiliki data di wilayah tersebut, halaman memakai data pratinjau yang ditandai sebagai contoh untuk Pangkalpinang, Sungailiat, Koba, dan Muntok. Peta dimulai dari sekitar Pangkalpinang.
+Halaman Cari Perumahan dan Peta Perumahan mengambil data katalog melalui `/homefinder-api`, yang diteruskan Vite ke API `localhost:4000`. Endpoint daftar mengembalikan data perumahan beserta array `units` dan `fasilitas`, dengan pagination 100 per halaman; UI memuat semua halaman dan menormalkan kolom SQL sebelum ditampilkan. Filter mendukung kata kunci, lokasi, tipe/status unit, dan rentang harga. Koordinat yang kosong, tidak valid, atau di luar Pulau Bangka dilewati agar marker tidak salah posisi. Jika API gagal atau belum memiliki data di wilayah tersebut, halaman memakai data pratinjau yang ditandai sebagai contoh untuk Pangkalpinang, Sungailiat, Koba, dan Muntok. Peta dimulai dari sekitar Pangkalpinang.
 
 Untuk UI HomeFinder di root proyek, jalankan `npx vite --host localhost --port 5173` dari terminal root dan jalankan API MySQL di terminal lain dari folder `backend/` dengan `npm run dev`. Buka atau muat ulang `http://localhost:5173`.
 

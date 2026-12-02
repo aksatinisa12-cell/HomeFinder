@@ -53,6 +53,18 @@
   width: 268px !important;
 }
 
+.leaflet-popup-content [data-estate-detail] {
+  transition: background-color 150ms ease;
+}
+
+.leaflet-popup-content [data-estate-detail]:hover {
+  background-color: #4A3025 !important;
+}
+
+.leaflet-popup-close-button {
+  z-index: 3;
+}
+
 .leaflet-popup-tip {
   background-color: #FFFFFF;
   border: 1px solid #E6D5C3;

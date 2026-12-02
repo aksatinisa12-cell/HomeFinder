@@ -111,7 +111,7 @@ export function AuthPage({ initialMode, onSuccess, onSwitchMode }: AuthPageProps
           </div>
 
           {error && (
-            <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+            <div role="alert" className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
               {error}
             </div>
           )}

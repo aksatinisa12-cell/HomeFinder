@@ -45,7 +45,10 @@ export default defineConfig(() => {
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/homefinder-api/, '/api'),
         },
-        '/api': 'http://localhost:3000',
+        '/api': {
+          target: 'http://localhost:4000',
+          changeOrigin: true,
+        },
       },
     },
   };

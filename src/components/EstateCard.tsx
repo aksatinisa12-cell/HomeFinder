@@ -5,7 +5,7 @@ import { formatRupiah } from '../utils/format';
 
 interface EstateCardProps {
   estate: HousingEstate;
-  onViewDetail: (id: number) => void;
+  onViewDetail: (id: number, estate?: HousingEstate) => void;
 }
 
 export function EstateCard({ estate, onViewDetail }: EstateCardProps) {
@@ -76,7 +76,7 @@ export function EstateCard({ estate, onViewDetail }: EstateCardProps) {
           </div>
           <button
             type="button"
-            onClick={() => onViewDetail(estate.id)}
+            onClick={() => onViewDetail(estate.id, estate)}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-[#8B634B] text-white rounded-lg hover:bg-[#4A3025] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Lihat Detail

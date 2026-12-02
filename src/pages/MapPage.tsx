@@ -3,11 +3,11 @@ import { Search, MapPin, RotateCcw, ArrowRight } from 'lucide-react';
 import { HousingEstate } from '../types';
 import { formatRupiah } from '../utils/format';
 import { LeafletMap } from '../components/LeafletMap';
-import { filterEstates, getBangkaFallbackEstates } from '../utils/estateData';
+import { filterEstates, getBangkaFallbackEstates, normalizeBangkaCoordinates } from '../utils/estateData';
 import { fetchBangkaEstates } from '../utils/estateApi';
 
 interface MapPageProps {
-  onViewDetail: (id: number) => void;
+  onViewDetail: (id: number, estate?: HousingEstate) => void;
 }
 
 export function MapPage({ onViewDetail }: MapPageProps) {
@@ -173,6 +173,7 @@ export function MapPage({ onViewDetail }: MapPageProps) {
             ) : (
               estates.map((estate) => {
                 const isSelected = selectedId === estate.id;
+                const coordinates = normalizeBangkaCoordinates(estate.latitude, estate.longitude);
                 return (
                   <div
                     key={estate.id}
@@ -201,11 +202,13 @@ export function MapPage({ onViewDetail }: MapPageProps) {
 
                     <div className="mt-2.5 flex items-center justify-between text-xs">
                       <span className="font-mono-num text-[#4A3025]/55">
-                        {Number(estate.latitude || 0).toFixed(4)}, {Number(estate.longitude || 0).toFixed(4)}
+                        {coordinates
+                          ? `${coordinates.latitude.toFixed(5)}, ${coordinates.longitude.toFixed(5)}`
+                          : 'Koordinat tidak valid'}
                       </span>
                       <button
                         type="button"
-                        onClick={() => onViewDetail(estate.id)}
+                        onClick={() => onViewDetail(estate.id, estate)}
                         className="inline-flex items-center gap-1 font-semibold text-[#8B634B] hover:text-[#4A3025] cursor-pointer"
                       >
                         Lihat Detail
