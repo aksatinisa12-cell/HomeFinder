@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'pengguna';
+export type UserRole = 'admin' | 'pengguna' | 'user';
 
 export interface User {
   id: number;

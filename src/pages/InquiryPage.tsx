@@ -4,31 +4,25 @@ import { HousingEstate, Inquiry } from '../types';
 import { apiFetch } from '../utils/api';
 import { formatTanggalIndonesia } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
+import { fetchBangkaEstates } from '../utils/estateApi';
 
 interface InquiryPageProps {
   preselectedEstateId?: number | null;
+  onRequireAuth: () => void;
 }
 
-export function InquiryPage({ preselectedEstateId }: InquiryPageProps) {
+export function InquiryPage({ preselectedEstateId, onRequireAuth }: InquiryPageProps) {
   const { user } = useAuth();
   const [estates, setEstates] = useState<HousingEstate[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
 
-  const [senderName, setSenderName] = useState(user?.full_name || '');
-  const [senderEmail, setSenderEmail] = useState(user?.email || '');
   const [estateId, setEstateId] = useState<string>(preselectedEstateId ? String(preselectedEstateId) : '');
   const [message, setMessage] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [success, setSuccess] = useState('');
-
-  useEffect(() => {
-    if (user) {
-      setSenderName(user.full_name);
-      setSenderEmail(user.email);
-    }
-  }, [user]);
 
   useEffect(() => {
     if (preselectedEstateId) {
@@ -37,18 +31,21 @@ export function InquiryPage({ preselectedEstateId }: InquiryPageProps) {
   }, [preselectedEstateId]);
 
   const loadData = useCallback(async () => {
+    setLoadError('');
     try {
-      const estatesData = await apiFetch<HousingEstate[]>('/api/estates');
+      const estatesData = await fetchBangkaEstates(new URLSearchParams());
       setEstates(estatesData);
-      if (!preselectedEstateId && estatesData.length > 0 && !estateId) {
-        setEstateId(String(estatesData[0].id));
+      if (!preselectedEstateId && estatesData.length > 0) {
+        setEstateId((current) => current || String(estatesData[0].id));
       }
       if (user) {
         const inqData = await apiFetch<Inquiry[]>('/api/inquiries');
         setInquiries(inqData);
+      } else {
+        setInquiries([]);
       }
-    } catch {
-      // Abaikan kesalahan sementara
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Gagal memuat data perumahan atau riwayat pertanyaan.');
     }
   }, [user, preselectedEstateId]);
 
@@ -61,8 +58,8 @@ export function InquiryPage({ preselectedEstateId }: InquiryPageProps) {
     setError('');
     setSuccess('');
 
-    if (!senderName.trim() || !estateId || !message.trim()) {
-      setError('Nama pengguna, pilihan perumahan, dan isi pertanyaan wajib diisi.');
+    if (!user || !estateId || !message.trim()) {
+      setError('Silakan masuk, pilih perumahan, dan isi pertanyaan terlebih dahulu.');
       return;
     }
 
@@ -71,10 +68,8 @@ export function InquiryPage({ preselectedEstateId }: InquiryPageProps) {
       const res = await apiFetch<{ message: string; inquiry: Inquiry }>('/api/inquiries', {
         method: 'POST',
         body: JSON.stringify({
-          estate_id: Number(estateId),
-          sender_name: senderName,
-          sender_email: senderEmail || user?.email || 'pengunjung@homefinder.id',
-          message,
+          id_perumahan: Number(estateId),
+          pesan: message,
         }),
       });
       setSuccess(res.message);
@@ -109,8 +104,14 @@ export function InquiryPage({ preselectedEstateId }: InquiryPageProps) {
           </h2>
 
           {error && (
-            <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+            <div role="alert" className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
               {error}
+            </div>
+          )}
+
+          {loadError && (
+            <div role="alert" className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+              {loadError}
             </div>
           )}
 
@@ -120,37 +121,24 @@ export function InquiryPage({ preselectedEstateId }: InquiryPageProps) {
             </div>
           )}
 
+          {!user ? (
+            <div className="rounded-xl border border-[#E6D5C3] bg-[#F5EFE6]/55 p-5 space-y-3">
+              <p className="text-sm text-[#4A3025]/80">
+                Masuk terlebih dahulu agar pertanyaan dapat disimpan ke akun Anda.
+              </p>
+              <button
+                type="button"
+                onClick={onRequireAuth}
+                className="px-5 py-2.5 text-sm font-semibold bg-[#8B634B] text-white rounded-lg hover:bg-[#4A3025] transition-colors cursor-pointer"
+              >
+                Masuk untuk Mengirim Pertanyaan
+              </button>
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="tanya-nama" className="block text-xs font-semibold text-[#4A3025]">
-                Nama Pengguna
-              </label>
-              <input
-                id="tanya-nama"
-                type="text"
-                required
-                value={senderName}
-                onChange={(e) => setSenderName(e.target.value)}
-                placeholder="Masukkan nama lengkap Anda"
-                className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/30 text-[#4A3025] focus:outline-none focus:border-[#8B634B]"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="tanya-email" className="block text-xs font-semibold text-[#4A3025]">
-                Alamat Email Kontak
-              </label>
-              <input
-                id="tanya-email"
-                type="email"
-                required
-                value={senderEmail}
-                onChange={(e) => setSenderEmail(e.target.value)}
-                placeholder="nama@contoh.id"
-                className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/30 text-[#4A3025] focus:outline-none focus:border-[#8B634B]"
-              />
-            </div>
-
+            <p className="text-xs text-[#4A3025]/70">
+              Pertanyaan akan dikaitkan dengan akun {user.full_name} ({user.email}).
+            </p>
             <div className="space-y-1.5">
               <label htmlFor="tanya-perumahan" className="block text-xs font-semibold text-[#4A3025]">
                 Pilih Perumahan
@@ -195,6 +183,7 @@ export function InquiryPage({ preselectedEstateId }: InquiryPageProps) {
               {submitting ? 'Mengirim...' : 'Kirim Pertanyaan'}
             </button>
           </form>
+          )}
         </div>
 
         {/* Riwayat Pertanyaan */}

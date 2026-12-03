@@ -8,7 +8,7 @@ Aplikasi pencarian perumahan dengan React, Vite, dan Tailwind CSS v4 di `fronten
 2. Buat database `db_homefinder` di phpMyAdmin, pilih database tersebut, lalu impor file `db_homefinder (1).sql`.
 3. Salin `backend/.env.example` sebagai `backend/.env` dan sesuaikan kredensial MySQL.
 
-Dump berisi tabel developers, housing_estates, house_units, facilities, users, favorites, dan inquiries beserta primary key, foreign key, unique email, dan aturan penghapusan terkait. Skema awal cocok untuk prototipe pencarian hunian. Data yang disertakan masih satu perumahan di Pangkalpinang dengan dua unit; aplikasi menampilkan data contoh yang sama selama API/database belum tersambung.
+API akun dan interaksi memakai kolom skema aktif: `users.id_user/nama/email/password/no_hp/role`, `favorites.id_favorit/id_user/id_perumahan/tanggal_favorit`, dan `inquiries.id_inquiry/id_user/id_perumahan/pesan/tanggal_inquiry/status`. Beberapa file dump lama dalam repo memakai nama kolom berbeda; pastikan database yang dikonfigurasi untuk API memiliki skema aktif tersebut.
 
 ## Menjalankan aplikasi
 
@@ -44,9 +44,12 @@ Untuk UI HomeFinder di root proyek, jalankan `npx vite --host localhost --port 5
 - Filter tipe dan status unit, rentang harga, lokasi, dan kata kunci.
 - Kartu ringkasan harga awal dan unit, detail tipe rumah, fasilitas, lokasi peta, dan kontak developer.
 - API katalog dengan pagination dan endpoint detail perumahan beserta unit serta fasilitasnya.
-- Favorit tersimpan di browser menggunakan localStorage.
+- Pendaftaran dan login tersimpan pada MySQL; kata sandi baru disimpan dalam bentuk hash.
+- Favorit dan inquiry terhubung ke akun pengguna dan disimpan pada tabel MySQL.
+- Inquiry memerlukan login karena kolom `inquiries.id_user` wajib diisi.
 - Mode pratinjau dengan indikator saat API/database belum tersedia.
-- Endpoint `GET /api/health`, `GET /api/estates`, dan `GET /api/estates/:id`.
+- Endpoint autentikasi `/api/register`, `/api/login` (beserta alias `/api/auth/*`), favorit `/api/favorites`, dan inquiry `/api/inquiries`.
+- Endpoint katalog `GET /api/health`, `GET /api/estates`, dan `GET /api/estates/:id`.
 
 ## Penilaian skema dan pengembangan berikutnya
 
@@ -56,8 +59,7 @@ Skema relasionalnya konsisten untuk katalog dan mempunyai relasi foreign key yan
 - Kolom wilayah yang terstruktur, alamat lengkap, serta indeks lokasi untuk pencarian/peta.
 - Batasan unik gabungan `(id_user, id_perumahan)` pada `favorites` agar satu hunian tidak tersimpan berulang.
 - Indeks untuk kolom yang sering difilter (misalnya harga, tipe, status unit, dan koordinat); status unit sebaiknya memakai nilai yang tervalidasi.
-- Login/registrasi, kata sandi yang disimpan sebagai hash, dan otorisasi admin untuk pengelolaan katalog.
-- Alur inquiry yang mengharuskan pengguna masuk, notifikasi, serta status tindak lanjut.
+- Notifikasi inquiry serta penyimpanan balasan pengembang; tabel `inquiries` aktif saat ini hanya memiliki kolom status dan pesan.
 - Pengujian tambahan dan optimasi indeks saat volume data katalog bertambah.
 
 PDF proposal terlampir berupa dokumen berbasis gambar, sehingga isi teksnya tidak dapat diverifikasi dari lingkungan ini; penilaian di atas didasarkan pada dump SQL yang diberikan.

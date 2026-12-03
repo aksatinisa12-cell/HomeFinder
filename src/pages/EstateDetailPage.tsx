@@ -75,6 +75,14 @@ export function EstateDetailPage({
         const data = normalizeBangkaEstate(payload);
         if (!data) throw new Error('Data detail perumahan tidak memiliki koordinat atau format yang valid.');
         if (active) setEstate(data);
+        if (user) {
+          try {
+            const favorite = await apiFetch<{ is_favorite: boolean }>(`/api/favorites/${estateId}`);
+            if (active) setEstate({ ...data, is_favorite: favorite.is_favorite });
+          } catch {
+            // Detail tetap dapat dibaca meskipun status favorit belum tersedia.
+          }
+        }
       } catch (err) {
         const fallback = matchedInitial ?? getBangkaFallbackEstate(estateId);
         if (active && fallback) {

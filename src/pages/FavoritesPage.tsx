@@ -26,8 +26,9 @@ export function FavoritesPage({ onViewDetail, onBrowseEstates, onRequireAuth }: 
     try {
       const data = await apiFetch<FavoriteItem[]>('/api/favorites');
       setItems(data);
-    } catch {
+    } catch (err) {
       setItems([]);
+      setMessage(err instanceof Error ? err.message : 'Gagal memuat daftar favorit.');
     } finally {
       setLoading(false);
     }

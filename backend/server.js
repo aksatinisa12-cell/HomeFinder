@@ -1,8 +1,5 @@
 import "dotenv/config";
 import crypto from "node:crypto";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import cors from "cors";
 import express from "express";
 import pool from "./db.js";
@@ -10,7 +7,6 @@ import pool from "./db.js";
 const app = express();
 const port = Number(process.env.PORT || 4000);
 const tokenSecret = process.env.SESSION_SECRET || "homefinder-geospatial-secret-2026";
-const localUsersFile = path.join(os.tmpdir(), "homefinder-local-users.json");
 
 app.use(cors({ origin: process.env.FRONTEND_ORIGIN || "http://localhost:5173", credentials: true }));
 app.use(express.json({ limit: "32kb" }));
@@ -43,7 +39,9 @@ async function verifyPassword(password, storedHash) {
     }
   }
 
-  return false;
+  const supplied = Buffer.from(password);
+  const stored = Buffer.from(storedHash);
+  return supplied.length === stored.length && crypto.timingSafeEqual(supplied, stored);
 }
 
 function signToken(payload) {
@@ -95,323 +93,91 @@ function extractToken(request) {
   return cookies.hf_token || "";
 }
 
-function isDbUnavailableError(error) {
-  const code = error?.code;
-  return (
-    code === "ECONNREFUSED" ||
-    code === "EACCES" ||
-    code === "ENOTFOUND" ||
-    code === "ETIMEDOUT" ||
-    code === "ER_BAD_DB_ERROR" ||
-    code === "ER_ACCESS_DENIED_ERROR" ||
-    code === "PROTOCOL_CONNECTION_LOST"
-  );
-}
-
-function isDbFallbackError(error) {
-  if (error?.code === "ER_DUP_ENTRY") return false;
-  if (error?.isSchemaMismatch || isDbUnavailableError(error)) return true;
-  const code = error?.code;
-  return (
-    code === "ER_BAD_FIELD_ERROR" ||
-    code === "ER_NO_SUCH_TABLE" ||
-    code === "ER_NO_DEFAULT_FOR_FIELD" ||
-    code === "ER_BAD_NULL_ERROR" ||
-    code === "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD" ||
-    code === "WARN_DATA_TRUNCATED" ||
-    code === "ER_WRONG_VALUE_COUNT_ON_ROW" ||
-    code === "ER_PARSE_ERROR"
-  );
-}
-
-const seedDemoUsers = () => [
-  {
-    id: 1,
-    full_name: "Administrator HomeFinder",
-    email: "admin@homefinder.id",
-    password_hash: hashPassword("admin123"),
-    phone: "0812-3456-7890",
-    role: "admin",
-    created_at: new Date().toISOString(),
-  },
-  {
-    id: 2,
-    full_name: "Budi Santoso",
-    email: "budi@homefinder.id",
-    password_hash: hashPassword("user123"),
-    phone: "0813-9876-5432",
-    role: "pengguna",
-    created_at: new Date().toISOString(),
-  },
-];
-
-let inMemoryLocalUsers = null;
-
-function readLocalUsers() {
-  if (inMemoryLocalUsers) return inMemoryLocalUsers;
-  try {
-    if (fs.existsSync(localUsersFile)) {
-      const parsed = JSON.parse(fs.readFileSync(localUsersFile, "utf8"));
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        inMemoryLocalUsers = parsed;
-        return inMemoryLocalUsers;
-      }
-    }
-  } catch {
-    // Gunakan daftar bawaan di memori jika berkas sementara tidak dapat dibaca
-  }
-  inMemoryLocalUsers = seedDemoUsers();
-  writeLocalUsers(inMemoryLocalUsers);
-  return inMemoryLocalUsers;
-}
-
-function writeLocalUsers(users) {
-  inMemoryLocalUsers = users;
-  try {
-    fs.writeFileSync(localUsersFile, JSON.stringify(users, null, 2), "utf8");
-  } catch {
-    // Tetap simpan di memori jika direktori sementara dibatasi
-  }
-}
-
 function toPublicUser(user) {
+  const id = Number(user.id);
+  const fullName = String(user.full_name || "");
+  const phone = String(user.phone || "");
   return {
-    id: Number(user.id),
-    full_name: String(user.full_name || ""),
+    id,
+    id_user: id,
+    full_name: fullName,
+    nama: fullName,
     email: String(user.email || ""),
-    phone: String(user.phone || ""),
-    role: user.role === "admin" ? "admin" : "pengguna",
+    phone,
+    no_hp: phone,
+    role: user.role === "admin" ? "admin" : "user",
     created_at: user.created_at ? String(user.created_at) : "",
   };
 }
 
-let usersSchemaCache = null;
-
-function pickColumn(columnSet, candidates) {
-  return candidates.find((name) => columnSet.has(name)) || null;
-}
-
-async function resolveUsersTableName() {
-  const [tables] = await pool.query("SHOW TABLES");
-  const tableNames = tables
-    .map((row) => Object.values(row)[0])
-    .filter((name) => typeof name === "string");
-  const found = ["users", "user", "pengguna"].find((candidate) =>
-    tableNames.some((t) => t.toLowerCase() === candidate),
-  );
-  if (found) {
-    return tableNames.find((t) => t.toLowerCase() === found) || "users";
-  }
-
-  await pool.execute(`
-    CREATE TABLE IF NOT EXISTS users (
-      id_user INT AUTO_INCREMENT PRIMARY KEY,
-      nama_lengkap VARCHAR(150) NOT NULL,
-      email VARCHAR(150) NOT NULL UNIQUE,
-      no_hp VARCHAR(40) NOT NULL,
-      password VARCHAR(255) NOT NULL,
-      role ENUM('admin', 'pengguna') NOT NULL DEFAULT 'pengguna',
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
-  return "users";
-}
-
-function getSafeExtraColumnDefault(columnMeta, email) {
-  const field = String(columnMeta.Field || "").toLowerCase();
-  const type = String(columnMeta.Type || "").toLowerCase();
-  if (field.includes("username")) return email.split("@")[0] || email;
-  if (type.includes("int") || type.includes("decimal") || type.includes("float") || type.includes("double")) {
-    return 0;
-  }
-  if (type.includes("date") || type.includes("time")) {
-    return new Date();
-  }
-  return "";
-}
-
-async function ensureUsersSchema() {
-  if (usersSchemaCache) return usersSchemaCache;
-
-  const tableName = await resolveUsersTableName();
-  if (!/^[a-zA-Z0-9_]+$/.test(tableName)) {
-    const err = new Error("Nama tabel pengguna tidak valid.");
-    err.isSchemaMismatch = true;
-    throw err;
-  }
-
-  const [columns] = await pool.execute(`SHOW COLUMNS FROM \`${tableName}\``);
-  const columnSet = new Set(columns.map((col) => String(col.Field)));
-  const roleColName = pickColumn(columnSet, ["role", "peran", "level", "hak_akses"]);
-  const roleColMeta = roleColName ? columns.find((col) => String(col.Field) === roleColName) : null;
-  const roleType = String(roleColMeta?.Type || "").toLowerCase();
-  const defaultRoleValue =
-    roleType.startsWith("enum(") && !roleType.includes("'pengguna'") && roleType.includes("'user'")
-      ? "user"
-      : "pengguna";
-
-  const schema = {
-    tableName,
-    idCol: pickColumn(columnSet, ["id_user", "id", "id_pengguna", "user_id"]),
-    nameCol: pickColumn(columnSet, ["nama_lengkap", "full_name", "nama", "nama_user", "nama_pengguna", "name", "username"]),
-    emailCol: pickColumn(columnSet, ["email", "alamat_email", "user_email"]),
-    passwordCol: pickColumn(columnSet, ["password", "password_hash", "kata_sandi", "sandi", "pass"]),
-    phoneCol: pickColumn(columnSet, ["no_hp", "phone", "no_telepon", "telepon", "hp", "no_telp"]),
-    roleCol: roleColName,
-    defaultRoleValue,
-    createdAtCol: pickColumn(columnSet, ["created_at", "dibuat_pada", "tanggal_daftar", "tgl_daftar"]),
-    requiredExtraCols: [],
-  };
-
-  if (!schema.idCol || !schema.nameCol || !schema.emailCol || !schema.passwordCol) {
-    const err = new Error(`Struktur kolom tabel ${tableName} di db_homefinder tidak kompatibel.`);
-    err.isSchemaMismatch = true;
-    throw err;
-  }
-
-  const mappedCols = new Set(
-    [schema.idCol, schema.nameCol, schema.emailCol, schema.passwordCol, schema.phoneCol, schema.roleCol, schema.createdAtCol]
-      .filter(Boolean),
-  );
-  schema.requiredExtraCols = columns.filter(
-    (col) =>
-      !mappedCols.has(String(col.Field)) &&
-      col.Null === "NO" &&
-      col.Default === null &&
-      !String(col.Extra || "").toLowerCase().includes("auto_increment"),
-  );
-
-  const [countRows] = await pool.execute(`SELECT COUNT(*) AS total FROM \`${tableName}\``);
-  if (Number(countRows[0]?.total || 0) === 0) {
-    for (const demo of seedDemoUsers()) {
-      const insertCols = [schema.nameCol, schema.emailCol, schema.passwordCol];
-      const insertVals = [demo.full_name, demo.email, demo.password_hash];
-      if (schema.phoneCol) {
-        insertCols.push(schema.phoneCol);
-        insertVals.push(demo.phone);
-      }
-      if (schema.roleCol) {
-        insertCols.push(schema.roleCol);
-        insertVals.push(demo.role === "admin" ? "admin" : schema.defaultRoleValue);
-      }
-      for (const extraCol of schema.requiredExtraCols) {
-        insertCols.push(String(extraCol.Field));
-        insertVals.push(getSafeExtraColumnDefault(extraCol, demo.email));
-      }
-      const placeholders = insertCols.map(() => "?").join(", ");
-      await pool.execute(
-        `INSERT IGNORE INTO \`${tableName}\` (${insertCols.map((c) => `\`${c}\``).join(", ")}) VALUES (${placeholders})`,
-        insertVals,
-      );
-    }
-  }
-
-  usersSchemaCache = schema;
-  return schema;
-}
-
-function mapDbUserRow(row, schema) {
+function mapDbUserRow(row) {
   return {
-    id: Number(row[schema.idCol]),
-    full_name: String(row[schema.nameCol] || ""),
-    email: String(row[schema.emailCol] || ""),
-    password_hash: String(row[schema.passwordCol] || ""),
-    phone: schema.phoneCol ? String(row[schema.phoneCol] || "") : "",
-    role: schema.roleCol && row[schema.roleCol] === "admin" ? "admin" : "pengguna",
-    created_at: schema.createdAtCol && row[schema.createdAtCol] ? String(row[schema.createdAtCol]) : "",
+    id: Number(row.id_user),
+    full_name: String(row.nama || ""),
+    email: String(row.email || ""),
+    password_hash: String(row.password || ""),
+    phone: String(row.no_hp || ""),
+    role: row.role === "admin" ? "admin" : "user",
+    created_at: row.created_at ? String(row.created_at) : "",
   };
 }
 
 async function findUserByEmail(email) {
-  try {
-    const schema = await ensureUsersSchema();
-    const [rows] = await pool.execute(
-      `SELECT * FROM \`${schema.tableName}\` WHERE LOWER(\`${schema.emailCol}\`) = LOWER(?) LIMIT 1`,
-      [email],
-    );
-    if (rows.length > 0) {
-      return { user: mapDbUserRow(rows[0], schema), source: "mysql" };
-    }
-    const localMatch = readLocalUsers().find((u) => u.email.toLowerCase() === email.toLowerCase()) || null;
-    return localMatch ? { user: localMatch, source: "local" } : { user: null, source: "mysql" };
-  } catch (error) {
-    if (!isDbFallbackError(error)) throw error;
-    console.warn("Query users MySQL dialihkan ke fallback lokal:", error?.message || error);
-    usersSchemaCache = null;
-    const localUser = readLocalUsers().find((u) => u.email.toLowerCase() === email.toLowerCase()) || null;
-    return { user: localUser, source: "local" };
-  }
+  const [rows] = await pool.execute(
+    "SELECT id_user, nama, email, password, no_hp, role FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
+    [email],
+  );
+  return rows.length > 0 ? mapDbUserRow(rows[0]) : null;
 }
 
 async function findUserById(id) {
+  const [rows] = await pool.execute(
+    "SELECT id_user, nama, email, password, no_hp, role FROM users WHERE id_user = ? LIMIT 1",
+    [id],
+  );
+  return rows.length > 0 ? mapDbUserRow(rows[0]) : null;
+}
+
+async function getAuthenticatedDatabaseUser(request) {
+  const token = extractToken(request);
+  const payload = verifyToken(token);
+  if (!payload?.userId || !payload?.email) return null;
+
+  const user = await findUserById(payload.userId);
+  if (!user) return null;
+  return user.email.toLowerCase() === String(payload.email).toLowerCase() ? user : null;
+}
+
+async function requireAuthenticatedUser(request, response, next) {
   try {
-    const schema = await ensureUsersSchema();
-    const [rows] = await pool.execute(
-      `SELECT * FROM \`${schema.tableName}\` WHERE \`${schema.idCol}\` = ? LIMIT 1`,
-      [id],
-    );
-    if (rows.length > 0) {
-      return mapDbUserRow(rows[0], schema);
+    const user = await getAuthenticatedDatabaseUser(request);
+    if (!user) {
+      return response.status(401).json({ error: "Silakan masuk untuk menggunakan fitur ini." });
     }
-    return readLocalUsers().find((u) => Number(u.id) === Number(id)) || null;
+    request.authUser = user;
+    return next();
   } catch (error) {
-    if (!isDbFallbackError(error)) throw error;
-    console.warn("Lookup user MySQL dialihkan ke fallback lokal:", error?.message || error);
-    usersSchemaCache = null;
-    return readLocalUsers().find((u) => Number(u.id) === Number(id)) || null;
+    return next(error);
   }
 }
 
-async function createUser({ full_name, email, passwordHash, phone }) {
-  try {
-    const schema = await ensureUsersSchema();
-    const insertCols = [schema.nameCol, schema.emailCol, schema.passwordCol];
-    const insertVals = [full_name, email, passwordHash];
-    if (schema.phoneCol) {
-      insertCols.push(schema.phoneCol);
-      insertVals.push(phone);
-    }
-    if (schema.roleCol) {
-      insertCols.push(schema.roleCol);
-      insertVals.push(schema.defaultRoleValue);
-    }
-    for (const extraCol of schema.requiredExtraCols) {
-      insertCols.push(String(extraCol.Field));
-      insertVals.push(getSafeExtraColumnDefault(extraCol, email));
-    }
-    const placeholders = insertCols.map(() => "?").join(", ");
-    const [result] = await pool.execute(
-      `INSERT INTO \`${schema.tableName}\` (${insertCols.map((c) => `\`${c}\``).join(", ")}) VALUES (${placeholders})`,
-      insertVals,
-    );
-    const created = await findUserById(result.insertId);
-    if (!created) {
-      throw new Error("Gagal membaca data pengguna setelah pendaftaran.");
-    }
-    return { user: created, source: "mysql" };
-  } catch (error) {
-    if (!isDbFallbackError(error)) throw error;
-    console.warn("Penyimpanan user MySQL dialihkan ke fallback lokal:", error?.message || error);
-    usersSchemaCache = null;
-    const users = readLocalUsers();
-    if (users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
-      const dupError = new Error("Email sudah terdaftar.");
-      dupError.code = "ER_DUP_ENTRY";
-      throw dupError;
-    }
-    const nextId = users.reduce((max, u) => Math.max(max, Number(u.id) || 0), 0) + 1;
-    const created = {
-      id: nextId,
-      full_name,
-      email,
-      password_hash: passwordHash,
-      phone,
-      role: "pengguna",
-      created_at: new Date().toISOString(),
-    };
-    writeLocalUsers([...users, created]);
-    return { user: created, source: "local" };
+function requireAdmin(request, response, next) {
+  if (request.authUser?.role !== "admin") {
+    return response.status(403).json({ error: "Akses ini hanya tersedia untuk admin." });
   }
+  return next();
+}
+
+async function createUser({ full_name, email, passwordHash, phone }) {
+  const [result] = await pool.execute(
+    "INSERT INTO users (nama, email, password, no_hp) VALUES (?, ?, ?, ?)",
+    [full_name, email, passwordHash, phone],
+  );
+  const created = await findUserById(result.insertId);
+  if (!created) {
+    throw new Error("Gagal membaca data pengguna setelah pendaftaran.");
+  }
+  return { user: created, source: "mysql" };
 }
 
 app.get("/api/health", async (_request, response, next) => {
@@ -623,7 +389,7 @@ const handleRegister = async (request, response, next) => {
       return response.status(400).json({ error: "Kata sandi minimal harus terdiri dari 6 karakter." });
     }
 
-    const { user: existing } = await findUserByEmail(email);
+    const existing = await findUserByEmail(email);
     if (existing) {
       return response.status(409).json({
         error: "Alamat email ini sudah terdaftar. Silakan masuk atau gunakan email lain.",
@@ -666,10 +432,17 @@ const handleLogin = async (request, response, next) => {
       return response.status(400).json({ error: "Alamat email dan kata sandi wajib diisi." });
     }
 
-    const { user: found } = await findUserByEmail(email);
+    const found = await findUserByEmail(email);
     const isValid = found ? await verifyPassword(password, found.password_hash) : false;
     if (!found || !isValid) {
       return response.status(401).json({ error: "Alamat email atau kata sandi tidak sesuai." });
+    }
+
+    if (!found.password_hash.startsWith("scrypt$") && !/^\$2[aby]\$/.test(found.password_hash)) {
+      await pool.execute(
+        "UPDATE users SET password = ? WHERE id_user = ?",
+        [hashPassword(password), found.id],
+      );
     }
 
     const publicUser = toPublicUser(found);
@@ -704,11 +477,90 @@ const handleMe = async (request, response, next) => {
     if (!user) {
       return response.status(401).json({ error: "Pengguna tidak ditemukan." });
     }
+    if (user.email.toLowerCase() !== String(payload.email || "").toLowerCase()) {
+      return response.status(401).json({ error: "Sesi tidak valid atau telah berakhir." });
+    }
     return response.json({ user: toPublicUser(user) });
   } catch (error) {
     return next(error);
   }
 };
+
+function positiveId(value) {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function mapFavoriteRow(row) {
+  return {
+    id: Number(row.id_favorit),
+    user_id: Number(row.id_user),
+    estate_id: Number(row.id_perumahan),
+    created_at: row.tanggal_favorit ? String(row.tanggal_favorit) : "",
+    estate: {
+      id: Number(row.estate_id),
+      developer_id: Number(row.developer_id || 0),
+      developer_name: String(row.developer_name || "Pengembang belum tersedia"),
+      developer_phone: String(row.developer_phone || ""),
+      developer_email: String(row.developer_email || ""),
+      name: String(row.name || ""),
+      address: String(row.address || ""),
+      city: "Pulau Bangka",
+      description: String(row.description || ""),
+      latitude: Number(row.latitude),
+      longitude: Number(row.longitude),
+      image_url: "",
+      is_featured: 0,
+      created_at: "",
+      min_price: row.min_price === null ? undefined : Number(row.min_price),
+    },
+  };
+}
+
+const favoriteSelect = `
+  SELECT f.id_favorit, f.id_user, f.id_perumahan, f.tanggal_favorit,
+    e.id_perumahan AS estate_id, e.id_developer AS developer_id,
+    e.nama_perumahan AS name, e.alamat AS address, e.latitude, e.longitude,
+    e.deskripsi AS description, d.nama_developer AS developer_name,
+    d.no_hp AS developer_phone, d.email AS developer_email,
+    (SELECT MIN(hu.harga) FROM house_units hu WHERE hu.id_perumahan = e.id_perumahan) AS min_price
+  FROM favorites f
+  JOIN housing_estates e ON e.id_perumahan = f.id_perumahan
+  LEFT JOIN developers d ON d.id_developer = e.id_developer
+`;
+
+async function getInquiriesForUser(userId, includeAll = false) {
+  const params = [];
+  let whereSql = "";
+  if (!includeAll) {
+    whereSql = "WHERE i.id_user = ?";
+    params.push(userId);
+  }
+  const [rows] = await pool.execute(
+    `SELECT i.id_inquiry AS id, i.id_user AS user_id, i.id_perumahan AS estate_id,
+      e.nama_perumahan AS estate_name, u.nama AS sender_name,
+      u.email AS sender_email, i.pesan AS message, i.status,
+      NULL AS admin_reply, i.tanggal_inquiry AS created_at
+     FROM inquiries i
+     JOIN users u ON u.id_user = i.id_user
+     JOIN housing_estates e ON e.id_perumahan = i.id_perumahan
+     ${whereSql}
+     ORDER BY i.tanggal_inquiry DESC, i.id_inquiry DESC`,
+    params,
+  );
+  return rows.map((row) => ({
+    ...row,
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    estate_id: Number(row.estate_id),
+    sender_name: String(row.sender_name || ""),
+    sender_email: String(row.sender_email || ""),
+    message: String(row.message || ""),
+    status: String(row.status || "Menunggu"),
+    admin_reply: null,
+    created_at: row.created_at ? String(row.created_at) : "",
+  }));
+}
 
 app.post("/api/register", handleRegister);
 app.post("/api/auth/register", handleRegister);
@@ -718,6 +570,171 @@ app.post("/api/logout", handleLogout);
 app.post("/api/auth/logout", handleLogout);
 app.get("/api/me", handleMe);
 app.get("/api/auth/me", handleMe);
+
+app.get("/api/favorites", requireAuthenticatedUser, async (request, response, next) => {
+  try {
+    const [rows] = await pool.execute(
+      `${favoriteSelect} WHERE f.id_user = ? ORDER BY f.tanggal_favorit DESC, f.id_favorit DESC`,
+      [request.authUser.id],
+    );
+    return response.json(rows.map(mapFavoriteRow));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/favorites/:estateId", requireAuthenticatedUser, async (request, response, next) => {
+  try {
+    const estateId = positiveId(request.params.estateId);
+    if (!estateId) return response.status(400).json({ error: "ID perumahan tidak valid." });
+    const [rows] = await pool.execute(
+      "SELECT 1 FROM favorites WHERE id_user = ? AND id_perumahan = ? LIMIT 1",
+      [request.authUser.id, estateId],
+    );
+    return response.json({ is_favorite: rows.length > 0 });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post("/api/favorites", requireAuthenticatedUser, async (request, response, next) => {
+  const estateId = positiveId(request.body?.estate_id ?? request.body?.id_perumahan);
+  if (!estateId) return response.status(400).json({ error: "ID perumahan tidak valid." });
+
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [userRows] = await connection.execute(
+      "SELECT id_user FROM users WHERE id_user = ? FOR UPDATE",
+      [request.authUser.id],
+    );
+    if (userRows.length === 0) {
+      await connection.rollback();
+      return response.status(401).json({ error: "Pengguna tidak ditemukan." });
+    }
+
+    const [estateRows] = await connection.execute(
+      "SELECT id_perumahan FROM housing_estates WHERE id_perumahan = ? LIMIT 1",
+      [estateId],
+    );
+    if (estateRows.length === 0) {
+      await connection.rollback();
+      return response.status(404).json({ error: "Perumahan tidak ditemukan." });
+    }
+
+    const [existingRows] = await connection.execute(
+      "SELECT id_favorit FROM favorites WHERE id_user = ? AND id_perumahan = ? LIMIT 1",
+      [request.authUser.id, estateId],
+    );
+    if (existingRows.length > 0) {
+      await connection.commit();
+      return response.json({ message: "Perumahan sudah tersimpan di daftar favorit." });
+    }
+
+    await connection.execute(
+      "INSERT INTO favorites (id_user, id_perumahan, tanggal_favorit) VALUES (?, ?, CURRENT_DATE)",
+      [request.authUser.id, estateId],
+    );
+    await connection.commit();
+    return response.status(201).json({ message: "Perumahan berhasil ditambahkan ke favorit." });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    return next(error);
+  } finally {
+    connection?.release();
+  }
+});
+
+app.delete("/api/favorites/:estateId", requireAuthenticatedUser, async (request, response, next) => {
+  try {
+    const estateId = positiveId(request.params.estateId);
+    if (!estateId) return response.status(400).json({ error: "ID perumahan tidak valid." });
+    await pool.execute(
+      "DELETE FROM favorites WHERE id_user = ? AND id_perumahan = ?",
+      [request.authUser.id, estateId],
+    );
+    return response.json({ message: "Perumahan dihapus dari daftar favorit." });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/inquiries", requireAuthenticatedUser, async (request, response, next) => {
+  try {
+    return response.json(await getInquiriesForUser(request.authUser.id));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/admin/inquiries", requireAuthenticatedUser, requireAdmin, async (_request, response, next) => {
+  try {
+    return response.json(await getInquiriesForUser(null, true));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post("/api/inquiries", requireAuthenticatedUser, async (request, response, next) => {
+  try {
+    const estateId = positiveId(request.body?.id_perumahan ?? request.body?.estate_id);
+    const message = typeof (request.body?.pesan ?? request.body?.message) === "string"
+      ? String(request.body.pesan ?? request.body.message).trim()
+      : "";
+    if (!estateId || !message) {
+      return response.status(400).json({ error: "Perumahan dan isi pertanyaan wajib dipilih." });
+    }
+    if (message.length > 5000) {
+      return response.status(400).json({ error: "Isi pertanyaan maksimal 5.000 karakter." });
+    }
+
+    const [estateRows] = await pool.execute(
+      "SELECT id_perumahan FROM housing_estates WHERE id_perumahan = ? LIMIT 1",
+      [estateId],
+    );
+    if (estateRows.length === 0) {
+      return response.status(404).json({ error: "Perumahan tidak ditemukan." });
+    }
+
+    const [result] = await pool.execute(
+      "INSERT INTO inquiries (id_user, id_perumahan, pesan, tanggal_inquiry, status) VALUES (?, ?, ?, CURRENT_TIMESTAMP, 'Menunggu')",
+      [request.authUser.id, estateId, message],
+    );
+    const [rows] = await pool.execute(
+      `SELECT i.id_inquiry AS id, i.id_user AS user_id, i.id_perumahan AS estate_id,
+        e.nama_perumahan AS estate_name, u.nama AS sender_name,
+        u.email AS sender_email, i.pesan AS message, i.status,
+        NULL AS admin_reply, i.tanggal_inquiry AS created_at
+       FROM inquiries i
+       JOIN users u ON u.id_user = i.id_user
+       JOIN housing_estates e ON e.id_perumahan = i.id_perumahan
+       WHERE i.id_inquiry = ?`,
+      [result.insertId],
+    );
+    if (rows.length === 0) {
+      throw new Error("Pertanyaan tersimpan tetapi tidak dapat dimuat kembali.");
+    }
+    const inquiry = {
+      ...rows[0],
+      id: Number(rows[0].id),
+      user_id: Number(rows[0].user_id),
+      estate_id: Number(rows[0].estate_id),
+      sender_name: String(rows[0].sender_name || ""),
+      sender_email: String(rows[0].sender_email || ""),
+      message: String(rows[0].message || ""),
+      status: String(rows[0].status || "Menunggu"),
+      admin_reply: null,
+      created_at: rows[0].created_at ? String(rows[0].created_at) : "",
+    };
+    return response.status(201).json({
+      message: "Pertanyaan berhasil dikirim ke pengembang.",
+      inquiry,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 app.use((_request, response) => {
   response.status(404).json({ error: "Endpoint tidak ditemukan." });
@@ -733,14 +750,4 @@ app.use((error, _request, response, _next) => {
 
 app.listen(port, () => {
   console.log(`HomeFinder API berjalan di http://localhost:${port}`);
-  ensureUsersSchema()
-    .then(() => {
-      console.log("Tabel users pada db_homefinder siap digunakan.");
-    })
-    .catch((error) => {
-      console.warn(
-        "MySQL db_homefinder belum siap saat startup; autentikasi memakai fallback lokal sementara:",
-        error?.message || error,
-      );
-    });
 });

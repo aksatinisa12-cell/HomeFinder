@@ -67,12 +67,12 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
           <button type="button" onClick={() => handleNav('tentang')} className={`${linkClass('tentang')} cursor-pointer`}>
             Tentang Kami
           </button>
-          {user && user.role === 'pengguna' && (
+          {user && user.role !== 'admin' && (
             <button type="button" onClick={() => handleNav('favorit')} className={`${linkClass('favorit')} cursor-pointer`}>
               Favorit Saya
             </button>
           )}
-          {user && user.role === 'pengguna' && (
+          {user && user.role !== 'admin' && (
             <button type="button" onClick={() => handleNav('pertanyaan')} className={`${linkClass('pertanyaan')} cursor-pointer`}>
               Hubungi Pengembang
             </button>
@@ -174,7 +174,7 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
             Tentang Kami
           </button>
 
-          {user && user.role === 'pengguna' && (
+          {user && user.role !== 'admin' && (
             <>
               <button
                 type="button"

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { Navbar, PageRoute } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
@@ -42,6 +42,7 @@ function parseRouteFromLocation(): { page: PageRoute; estateId: number | null } 
 }
 
 function HomeFinderApp() {
+  const { user } = useAuth();
   const initialRoute = parseRouteFromLocation();
   const [currentPage, setCurrentPage] = useState<PageRoute>(initialRoute.page);
   const [previousPage, setPreviousPage] = useState<PageRoute>('cari');
@@ -101,12 +102,14 @@ function HomeFinderApp() {
 
   const handleContactDeveloper = (estateId: number) => {
     setInquiryEstateId(estateId);
-    navigate('pertanyaan');
+    navigate(user ? 'pertanyaan' : 'masuk');
   };
 
   const handleAuthSuccess = (loggedUser: User) => {
     if (loggedUser.role === 'admin') {
       navigate('admin');
+    } else if (inquiryEstateId !== null) {
+      navigate('pertanyaan');
     } else {
       navigate('beranda');
     }
@@ -171,7 +174,10 @@ function HomeFinderApp() {
         )}
 
         {currentPage === 'pertanyaan' && (
-          <InquiryPage preselectedEstateId={inquiryEstateId} />
+          <InquiryPage
+            preselectedEstateId={inquiryEstateId}
+            onRequireAuth={() => navigate('masuk')}
+          />
         )}
 
         {currentPage === 'admin' && (

@@ -61,14 +61,6 @@ export function AuthPage({ initialMode, onSuccess, onSwitchMode }: AuthPageProps
     }
   };
 
-  const fillCredential = (demoEmail: string, demoPass: string) => {
-    setMode('masuk');
-    onSwitchMode('masuk');
-    setEmail(demoEmail);
-    setPassword(demoPass);
-    setError('');
-  };
-
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12">
       <div className="max-w-lg mx-auto bg-white rounded-2xl border border-[#E6D5C3] overflow-hidden">
@@ -211,32 +203,6 @@ export function AuthPage({ initialMode, onSuccess, onSwitchMode }: AuthPageProps
             </button>
           </form>
 
-          {/* Akses Cepat Peran Admin dan Pengguna */}
-          {mode === 'masuk' && (
-            <div className="pt-5 border-t border-[#E6D5C3]/80 space-y-2.5">
-              <p className="text-xs font-medium text-[#4A3025]/70">
-                Gunakan akun bawaan untuk menguji peran Admin atau Pengguna:
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => fillCredential('budi@homefinder.id', 'user123')}
-                  className="text-left p-3 rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/50 hover:bg-[#E6D5C3]/60 transition-colors cursor-pointer"
-                >
-                  <p className="text-xs font-semibold text-[#4A3025]">Masuk sebagai Pengguna</p>
-                  <p className="text-xs text-[#8B634B] mt-0.5 truncate">budi@homefinder.id</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillCredential('admin@homefinder.id', 'admin123')}
-                  className="text-left p-3 rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/50 hover:bg-[#E6D5C3]/60 transition-colors cursor-pointer"
-                >
-                  <p className="text-xs font-semibold text-[#4A3025]">Masuk sebagai Admin</p>
-                  <p className="text-xs text-[#8B634B] mt-0.5 truncate">admin@homefinder.id</p>
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>
