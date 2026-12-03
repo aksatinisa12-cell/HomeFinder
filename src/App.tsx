@@ -11,9 +11,12 @@ import { FavoritesPage } from './pages/FavoritesPage';
 import { InquiryPage } from './pages/InquiryPage';
 import { AboutPage } from './pages/AboutPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { WelcomePage } from './pages/WelcomePage';
+import { ProfilePage } from './pages/ProfilePage';
 import { HousingEstate, User } from './types';
 
 const VALID_PAGES: PageRoute[] = [
+  'welcome',
   'beranda',
   'cari',
   'peta',
@@ -23,11 +26,17 @@ const VALID_PAGES: PageRoute[] = [
   'detail',
   'favorit',
   'pertanyaan',
+  'profil',
   'admin',
 ];
 
 function parseRouteFromLocation(): { page: PageRoute; estateId: number | null } {
   const hash = window.location.hash.replace(/^#\/?/, '').trim();
+  const pathPage = window.location.pathname.replace(/^\/+|\/+$/g, '');
+  if (!hash && pathPage && VALID_PAGES.includes(pathPage as PageRoute)) {
+    return { page: pathPage as PageRoute, estateId: null };
+  }
+  if (!hash) return { page: 'welcome', estateId: null };
   const detailMatch = hash.match(/^detail\/(\d+)$/);
   if (detailMatch) {
     const id = Number(detailMatch[1]);
@@ -42,7 +51,7 @@ function parseRouteFromLocation(): { page: PageRoute; estateId: number | null } 
 }
 
 function HomeFinderApp() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const initialRoute = parseRouteFromLocation();
   const [currentPage, setCurrentPage] = useState<PageRoute>(initialRoute.page);
   const [previousPage, setPreviousPage] = useState<PageRoute>('cari');
@@ -54,17 +63,33 @@ function HomeFinderApp() {
   const navigate = useCallback((page: PageRoute) => {
     setCurrentPage(page);
     if (page !== 'detail') {
-      const targetHash = page === 'beranda' ? '' : `#/${page}`;
-      if (window.location.hash !== targetHash) {
-        if (targetHash) {
+      if (page === 'welcome') {
+        if (window.location.pathname !== '/' || window.location.hash) {
+          window.history.pushState(null, '', `/${window.location.search}`);
+        }
+      } else {
+        const targetHash = `#/${page}`;
+        if (window.location.pathname !== '/') {
+          window.history.pushState(null, '', `/${window.location.search}${targetHash}`);
+        } else if (window.location.hash !== targetHash) {
           window.location.hash = targetHash;
-        } else if (window.location.hash) {
-          window.history.pushState(null, '', window.location.pathname + window.location.search);
         }
       }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  useEffect(() => {
+    if (!authLoading && user && currentPage === 'welcome') {
+      navigate('beranda');
+    }
+  }, [authLoading, currentPage, navigate, user]);
+
+  useEffect(() => {
+    if (!authLoading && !user && currentPage === 'profil') {
+      navigate('welcome');
+    }
+  }, [authLoading, currentPage, navigate, user]);
 
   const handleViewDetail = useCallback((id: number, estate?: HousingEstate) => {
     const resolvedId = Number(id ?? (estate as unknown as { id_perumahan?: unknown } | undefined)?.id_perumahan);
@@ -92,7 +117,11 @@ function HomeFinderApp() {
       }
     };
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('popstate', onHashChange);
+    };
   }, []);
 
   const handleHomeSearch = (query: string) => {
@@ -126,9 +155,19 @@ function HomeFinderApp() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F5EFE6] text-[#4A3025]">
-      <Navbar currentPage={currentPage} onNavigate={navigate} />
+      {currentPage !== 'welcome' && <Navbar currentPage={currentPage} onNavigate={navigate} />}
 
       <div className="flex-1">
+        {currentPage === 'welcome' && authLoading && (
+          <div className="flex min-h-screen items-center justify-center bg-[#F5EFE6] text-sm text-[#4A3025]/70">
+            Memeriksa sesi HomeFinder…
+          </div>
+        )}
+
+        {currentPage === 'welcome' && !authLoading && !user && (
+          <WelcomePage onAuthenticated={() => navigate('beranda')} onBrowseAsGuest={() => navigate('beranda')} />
+        )}
+
         {currentPage === 'beranda' && (
           <HomePage
             onNavigate={navigate}
@@ -161,7 +200,7 @@ function HomeFinderApp() {
           <AuthPage
             initialMode={currentPage}
             onSuccess={handleAuthSuccess}
-            onSwitchMode={(mode) => setCurrentPage(mode)}
+            onSwitchMode={navigate}
           />
         )}
 
@@ -180,15 +219,25 @@ function HomeFinderApp() {
           />
         )}
 
+        {currentPage === 'profil' && authLoading && (
+          <div className="flex min-h-[55vh] items-center justify-center text-sm text-[#4A3025]/70">
+            Memeriksa sesi HomeFinder…
+          </div>
+        )}
+
+        {currentPage === 'profil' && !authLoading && user && (
+          <ProfilePage onNavigate={navigate} />
+        )}
+
         {currentPage === 'admin' && (
           <AdminDashboardPage
             onExitAdmin={() => navigate('beranda')}
-            onLogoutDone={() => navigate('beranda')}
+            onLogoutDone={() => navigate('welcome')}
           />
         )}
       </div>
 
-      {currentPage !== 'admin' && <Footer onNavigate={navigate} />}
+      {currentPage !== 'admin' && currentPage !== 'welcome' && <Footer onNavigate={navigate} />}
     </div>
   );
 }

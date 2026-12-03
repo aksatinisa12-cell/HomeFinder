@@ -1,16 +1,24 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
-import { HousingEstate } from '../types';
+import { GeoPoint, HousingEstate } from '../types';
 import { formatRupiah } from '../utils/format';
 import { normalizeBangkaCoordinates } from '../utils/estateData';
+import { BangkaLandmark } from '../utils/bangkaLandmarks';
+import { BangkaAreaGeometry, parseBangkaAreaGeometry } from '../utils/spatial';
 
 interface LeafletMapProps {
   estates: HousingEstate[];
   selectedEstateId?: number | null;
+  areaEstateId?: number | null;
   onSelectEstateDetail: (id: number, estate?: HousingEstate) => void;
   onMarkerClick?: (estate: HousingEstate) => void;
+  userLocation?: GeoPoint | null;
+  onMapClick?: (location: GeoPoint) => void;
+  landmarks?: BangkaLandmark[];
+  radiusRings?: number[];
   heightClass?: string;
   zoom?: number;
+  selectedZoom?: number;
 }
 
 function createBrownHouseIcon(isSelected: boolean): L.DivIcon {
@@ -42,6 +50,53 @@ function escapeHtml(value: string): string {
     '"': '&quot;',
     "'": '&#39;',
   })[character] ?? character);
+}
+
+function createLandmarkIcon(category: string): L.DivIcon {
+  const color = category === 'Rumah sakit' ? '#B45309' : category === 'Kampus' ? '#2D6A4F' : '#55718A';
+  return L.divIcon({
+    className: 'hf-landmark-marker',
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    html: `<span style="display:block;width:16px;height:16px;margin:4px;border:3px solid #fff;border-radius:50%;background:${color};box-shadow:0 1px 5px #4A302599;"></span>`,
+  });
+}
+
+function createUserLocationIcon(): L.DivIcon {
+  return L.divIcon({
+    className: 'hf-user-location-marker',
+    iconSize: [66, 42],
+    iconAnchor: [33, 38],
+    html: `
+      <div style="display:flex;flex-direction:column;align-items:center;gap:2px;">
+        <span style="padding:2px 8px;border-radius:999px;background:#4A3025;color:#fff;font:600 11px 'Plus Jakarta Sans',sans-serif;box-shadow:0 1px 5px #4A302599;">Kamu</span>
+        <span style="display:block;width:14px;height:14px;border:3px solid #fff;border-radius:50%;background:#C2410C;box-shadow:0 1px 5px #4A302599;"></span>
+      </div>
+    `,
+  });
+}
+
+function addEstateAreaPolygon(
+  layers: L.LayerGroup,
+  geometry: BangkaAreaGeometry | null,
+): void {
+  if (!geometry) return;
+  const style: L.PathOptions = {
+    color: '#674B36',
+    weight: 2,
+    dashArray: '6 5',
+    fillColor: '#B89578',
+    fillOpacity: 0.16,
+    interactive: false,
+  };
+  const toLatLngs = (polygon: number[][][]) =>
+    polygon.map((ring) => ring.map(([longitude, latitude]) => L.latLng(latitude, longitude)));
+
+  if (geometry.type === 'Polygon') {
+    L.polygon(toLatLngs(geometry.coordinates), style).addTo(layers);
+  } else {
+    L.polygon(geometry.coordinates.map(toLatLngs), style).addTo(layers);
+  }
 }
 
 function resolveEstateId(estate: HousingEstate): number | null {
@@ -115,22 +170,33 @@ function buildPopupHtml(estate: HousingEstate): string {
 export function LeafletMap({
   estates,
   selectedEstateId,
+  areaEstateId,
   onSelectEstateDetail,
   onMarkerClick,
+  userLocation = null,
+  onMapClick,
+  landmarks = [],
+  radiusRings = [],
   heightClass = 'h-[540px]',
   zoom = 8,
+  selectedZoom = 14,
 }: LeafletMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Map<number, L.Marker>>(new Map());
+  const userMarkerRef = useRef<L.Marker | null>(null);
+  const areaLayersRef = useRef<L.LayerGroup | null>(null);
   const estatesByIdRef = useRef<Map<number, HousingEstate>>(new Map());
   const prevSelectedIdRef = useRef<number | null>(null);
   const detailHandlerRef = useRef(onSelectEstateDetail);
   const markerClickRef = useRef(onMarkerClick);
+  const mapClickRef = useRef(onMapClick);
+  const previousUserLocationRef = useRef<GeoPoint | null>(null);
   const bangkaCenter: [number, number] = [-2.1316, 106.1169];
 
   detailHandlerRef.current = onSelectEstateDetail;
   markerClickRef.current = onMarkerClick;
+  mapClickRef.current = onMapClick;
 
   // Inisialisasi peta Leaflet + OpenStreetMap
   useEffect(() => {
@@ -146,6 +212,7 @@ export function LeafletMap({
       attribution: '&copy; Kontributor OpenStreetMap',
       maxZoom: 19,
     }).addTo(map);
+    areaLayersRef.current = L.layerGroup().addTo(map);
 
     const mapContainer = map.getContainer();
     const stopMapGestureOnButton = (event: Event) => {
@@ -168,6 +235,12 @@ export function LeafletMap({
       map.closePopup();
       detailHandlerRef.current(id, matchedEstate);
     };
+    const handleMapClick = (event: L.LeafletMouseEvent) => {
+      mapClickRef.current?.({
+        latitude: event.latlng.lat,
+        longitude: event.latlng.lng,
+      });
+    };
 
     map.on('popupopen', (event) => {
       const popupEl = event.popup.getElement();
@@ -181,6 +254,7 @@ export function LeafletMap({
     mapContainer.addEventListener('mousedown', stopMapGestureOnButton, true);
     mapContainer.addEventListener('touchstart', stopMapGestureOnButton, true);
     mapContainer.addEventListener('click', handlePopupDetailClick, true);
+    map.on('click', handleMapClick);
 
     mapRef.current = map;
 
@@ -189,8 +263,13 @@ export function LeafletMap({
       mapContainer.removeEventListener('mousedown', stopMapGestureOnButton, true);
       mapContainer.removeEventListener('touchstart', stopMapGestureOnButton, true);
       mapContainer.removeEventListener('click', handlePopupDetailClick, true);
+      map.off('click', handleMapClick);
+      map.stop();
       map.remove();
       mapRef.current = null;
+      userMarkerRef.current = null;
+      previousUserLocationRef.current = null;
+      areaLayersRef.current = null;
       markersRef.current.clear();
       estatesByIdRef.current.clear();
     };
@@ -232,12 +311,87 @@ export function LeafletMap({
     prevSelectedIdRef.current = selectedEstateId ?? null;
 
     if (validEstates.length === 1) {
-      map.setView([validEstates[0].latitude, validEstates[0].longitude], 13);
+      map.setView([validEstates[0].latitude, validEstates[0].longitude], Math.min(zoom, 13));
     } else if (validEstates.length > 1 && !selectedEstateId) {
-      const bounds = L.latLngBounds(validEstates.map((estate) => [estate.latitude, estate.longitude] as [number, number]));
+      const bounds = L.latLngBounds(
+        validEstates.map((estate) => [estate.latitude, estate.longitude] as [number, number]),
+      );
+      if (userLocation) bounds.extend([userLocation.latitude, userLocation.longitude]);
       map.fitBounds(bounds, { padding: [45, 45], maxZoom: 9 });
     }
   }, [estates]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !userLocation) return;
+
+    const location: L.LatLngExpression = [userLocation.latitude, userLocation.longitude];
+    if (userMarkerRef.current) {
+      userMarkerRef.current.setLatLng(location);
+    } else {
+      userMarkerRef.current = L.marker(location, {
+        icon: createUserLocationIcon(),
+        keyboard: false,
+        interactive: false,
+        zIndexOffset: 1000,
+        title: 'Kamu',
+      }).addTo(map);
+    }
+
+    if (previousUserLocationRef.current) {
+      map.flyTo(location, Math.max(map.getZoom(), 12), { duration: 0.6 });
+    }
+    previousUserLocationRef.current = userLocation;
+  }, [userLocation]);
+
+  // Tampilkan radius aktif dan landmark publik terdekat dari perumahan terpilih.
+  useEffect(() => {
+    const map = mapRef.current;
+    const areaLayers = areaLayersRef.current;
+    if (!map || !areaLayers) return;
+
+    areaLayers.clearLayers();
+    const areaId = areaEstateId === undefined ? selectedEstateId : areaEstateId;
+    const areaEstate = areaId
+      ? getLocatedEstates(estates).find((estate) => estate.id === areaId)
+      : undefined;
+
+    if (areaEstate) {
+      addEstateAreaPolygon(
+        areaLayers,
+        parseBangkaAreaGeometry(areaEstate.area_sekitar_geojson),
+      );
+      radiusRings
+        .filter((radius) => Number.isFinite(radius) && radius > 0)
+        .forEach((radius, index) => {
+          L.circle([areaEstate.latitude, areaEstate.longitude], {
+            radius,
+            color: index === 0 ? '#8B634B' : '#B89578',
+            weight: 2,
+            dashArray: index === 0 ? undefined : '7 6',
+            fillColor: index === 0 ? '#8B634B' : '#B89578',
+            fillOpacity: 0.045,
+            interactive: false,
+          }).addTo(areaLayers);
+        });
+    }
+
+    landmarks.forEach((landmark) => {
+      if (!Number.isFinite(landmark.latitude) || !Number.isFinite(landmark.longitude)) return;
+      const marker = L.marker([landmark.latitude, landmark.longitude], {
+        icon: createLandmarkIcon(landmark.category),
+        keyboard: true,
+        title: landmark.name,
+      });
+      marker.bindPopup(`
+        <div style="font-family:'Plus Jakarta Sans',sans-serif;color:#4A3025;">
+          <strong>${escapeHtml(landmark.name)}</strong>
+          <p style="margin:4px 0 0;font-size:12px;color:#8B634B;">${escapeHtml(landmark.category)} · ± ${landmark.distanceKm.toFixed(1)} km</p>
+        </div>
+      `);
+      marker.addTo(areaLayers);
+    });
+  }, [estates, selectedEstateId, areaEstateId, landmarks, radiusRings]);
 
   // Arahkan peta secara otomatis ke lokasi perumahan yang dipilih
   useEffect(() => {
@@ -262,7 +416,7 @@ export function LeafletMap({
     targetMarker.setIcon(createBrownHouseIcon(true));
     const alreadyOpen = targetMarker.isPopupOpen();
     if (!alreadyOpen) {
-      map.flyTo([target.latitude, target.longitude], Math.max(map.getZoom(), 14), { duration: 0.7 });
+      map.flyTo([target.latitude, target.longitude], Math.max(map.getZoom(), selectedZoom), { duration: 0.7 });
       const timer = window.setTimeout(() => {
         if (mapRef.current && markersRef.current.get(selectedEstateId) === targetMarker) {
           targetMarker.openPopup();
@@ -270,7 +424,7 @@ export function LeafletMap({
       }, 350);
       return () => window.clearTimeout(timer);
     }
-  }, [selectedEstateId, estates]);
+  }, [selectedEstateId, estates, selectedZoom]);
 
   return (
     <div className={`w-full ${heightClass} rounded-xl overflow-hidden border border-[#E6D5C3] relative z-10`}>

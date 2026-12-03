@@ -180,6 +180,53 @@ async function createUser({ full_name, email, passwordHash, phone }) {
   return { user: created, source: "mysql" };
 }
 
+function hasAreaPolygon(value) {
+  let geometry = value;
+  if (typeof geometry === "string") {
+    try {
+      geometry = JSON.parse(geometry);
+    } catch {
+      return false;
+    }
+  }
+  return Boolean(
+    geometry &&
+      typeof geometry === "object" &&
+      ["Polygon", "MultiPolygon"].includes(geometry.type) &&
+      Array.isArray(geometry.coordinates) &&
+      geometry.coordinates.length > 0,
+  );
+}
+
+function createDefaultAreaPolygon(latitude, longitude, radiusMeters = 2000) {
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return null;
+  }
+
+  const latitudeRadius = radiusMeters / 111320;
+  const longitudeRadius = radiusMeters / (111320 * Math.cos((lat * Math.PI) / 180));
+  const ring = Array.from({ length: 33 }, (_unused, index) => {
+    const angle = (index / 32) * Math.PI * 2;
+    return [
+      lng + longitudeRadius * Math.cos(angle),
+      lat + latitudeRadius * Math.sin(angle),
+    ];
+  });
+  ring[ring.length - 1] = [...ring[0]];
+  return { type: "Polygon", coordinates: [ring] };
+}
+
+function includeAreaPolygon(estate) {
+  return {
+    ...estate,
+    area_sekitar_geojson: hasAreaPolygon(estate.area_sekitar_geojson)
+      ? estate.area_sekitar_geojson
+      : createDefaultAreaPolygon(estate.latitude, estate.longitude),
+  };
+}
+
 app.get("/api/health", async (_request, response, next) => {
   try {
     await pool.query("SELECT 1");
@@ -258,6 +305,8 @@ app.get("/api/estates", async (request, response, next) => {
     const offset = (page - 1) * limit;
     const [rows] = await pool.execute(
       `SELECT h.id_perumahan, h.id_developer, h.nama_perumahan, h.alamat, h.latitude, h.longitude, h.deskripsi,
+        ST_AsGeoJSON(h.area_sekitar) AS area_sekitar_geojson,
+        ST_AsText(h.lokasi_point) AS lokasi_point_wkt,
         d.nama_developer, d.no_hp AS no_hp_developer, d.email AS email_developer,
         (SELECT MIN(hu.harga) FROM house_units hu WHERE hu.id_perumahan = h.id_perumahan) AS harga_mulai,
         (SELECT MAX(hu.harga) FROM house_units hu WHERE hu.id_perumahan = h.id_perumahan) AS harga_maksimum,
@@ -306,11 +355,14 @@ app.get("/api/estates", async (request, response, next) => {
     }
 
     response.json({
-      data: rows.map((estate) => ({
+      data: rows.map((row) => {
+        const estate = includeAreaPolygon(row);
+        return {
         ...estate,
         units: unitsByEstate.get(estate.id_perumahan) || [],
         fasilitas: facilitiesByEstate.get(estate.id_perumahan) || [],
-      })),
+        };
+      }),
       meta: { total: countRows[0].total, page, limit, pages: Math.ceil(countRows[0].total / limit) },
     });
   } catch (error) {
@@ -327,6 +379,8 @@ app.get("/api/estates/:id", async (request, response, next) => {
 
     const [rows] = await pool.execute(
       `SELECT h.id_perumahan, h.id_developer, h.nama_perumahan, h.alamat, h.latitude, h.longitude, h.deskripsi,
+        ST_AsGeoJSON(h.area_sekitar) AS area_sekitar_geojson,
+        ST_AsText(h.lokasi_point) AS lokasi_point_wkt,
         d.nama_developer, d.no_hp AS no_hp_developer, d.email AS email_developer
        FROM housing_estates h
        LEFT JOIN developers d ON d.id_developer = h.id_developer
@@ -345,7 +399,7 @@ app.get("/api/estates/:id", async (request, response, next) => {
       "SELECT id_fasilitas, nama_fasilitas, jenis_fasilitas, alamat FROM facilities WHERE id_perumahan = ? ORDER BY nama_fasilitas ASC",
       [id],
     );
-    response.json({ ...rows[0], units, fasilitas: facilities });
+    response.json({ ...includeAreaPolygon(rows[0]), units, fasilitas: facilities });
   } catch (error) {
     next(error);
   }
@@ -490,6 +544,154 @@ function positiveId(value) {
   const id = Number(value);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
+
+function getOwnProfileId(request, response) {
+  const userId = positiveId(request.params.id);
+  if (!userId) {
+    response.status(400).json({ error: "ID pengguna tidak valid." });
+    return null;
+  }
+  if (userId !== request.authUser.id) {
+    response.status(403).json({ error: "Anda hanya dapat mengakses profil akun sendiri." });
+    return null;
+  }
+  return userId;
+}
+
+function mapProfileUser(row) {
+  return {
+    id_user: Number(row.id_user),
+    nama: String(row.nama || ""),
+    email: String(row.email || ""),
+    no_hp: String(row.no_hp || ""),
+    role: row.role === "admin" ? "admin" : "user",
+  };
+}
+
+app.get("/api/users/:id", requireAuthenticatedUser, async (request, response, next) => {
+  const userId = getOwnProfileId(request, response);
+  if (!userId) return;
+
+  try {
+    const [rows] = await pool.execute(
+      `SELECT u.id_user, u.nama, u.email, u.no_hp, u.role,
+        (SELECT COUNT(*) FROM favorites f WHERE f.id_user = u.id_user) AS favorites_count,
+        (SELECT COUNT(*) FROM inquiries i WHERE i.id_user = u.id_user) AS inquiries_count
+       FROM users u WHERE u.id_user = ? LIMIT 1`,
+      [userId],
+    );
+    if (rows.length === 0) {
+      return response.status(404).json({ error: "Pengguna tidak ditemukan." });
+    }
+
+    return response.json({
+      user: mapProfileUser(rows[0]),
+      summary: {
+        favorites: Number(rows[0].favorites_count || 0),
+        inquiries: Number(rows[0].inquiries_count || 0),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.put("/api/users/:id", requireAuthenticatedUser, async (request, response, next) => {
+  const userId = getOwnProfileId(request, response);
+  if (!userId) return;
+
+  try {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const name = typeof body.nama === "string" ? body.nama.trim() : "";
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const phone = typeof body.no_hp === "string" ? body.no_hp.trim() : "";
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!name || !email || !phone) {
+      return response.status(400).json({ error: "Nama, email, dan nomor HP wajib diisi." });
+    }
+    if (name.length > 255 || phone.length > 32 || email.length > 255 || !emailRegex.test(email)) {
+      return response.status(400).json({ error: "Data profil tidak valid atau melebihi batas panjang." });
+    }
+
+    const [existingRows] = await pool.execute(
+      "SELECT id_user FROM users WHERE LOWER(email) = LOWER(?) AND id_user <> ? LIMIT 1",
+      [email, userId],
+    );
+    if (existingRows.length > 0) {
+      return response.status(409).json({ error: "Email tersebut sudah digunakan akun lain." });
+    }
+
+    await pool.execute(
+      "UPDATE users SET nama = ?, email = ?, no_hp = ? WHERE id_user = ?",
+      [name, email, phone, userId],
+    );
+    const [updatedRows] = await pool.execute(
+      "SELECT id_user, nama, email, no_hp, role FROM users WHERE id_user = ? LIMIT 1",
+      [userId],
+    );
+    if (updatedRows.length === 0) {
+      return response.status(404).json({ error: "Pengguna tidak ditemukan." });
+    }
+
+    const profileUser = mapProfileUser(updatedRows[0]);
+    const token = signToken({ userId, email: profileUser.email, role: profileUser.role });
+    response.cookie("hf_token", token, { httpOnly: true, sameSite: "lax", path: "/" });
+    return response.json({
+      message: "Profil berhasil diperbarui.",
+      token,
+      user: profileUser,
+    });
+  } catch (error) {
+    if (error?.code === "ER_DUP_ENTRY") {
+      return response.status(409).json({ error: "Email tersebut sudah digunakan akun lain." });
+    }
+    return next(error);
+  }
+});
+
+app.put("/api/users/:id/password", requireAuthenticatedUser, async (request, response, next) => {
+  const userId = getOwnProfileId(request, response);
+  if (!userId) return;
+
+  try {
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const currentPassword = typeof body.current_password === "string"
+      ? body.current_password
+      : typeof body.password_lama === "string"
+        ? body.password_lama
+        : "";
+    const newPassword = typeof body.new_password === "string"
+      ? body.new_password
+      : typeof body.password_baru === "string"
+        ? body.password_baru
+        : "";
+    if (!currentPassword || !newPassword) {
+      return response.status(400).json({ error: "Password lama dan password baru wajib diisi." });
+    }
+    if (newPassword.length < 6) {
+      return response.status(400).json({ error: "Password baru minimal harus terdiri dari 6 karakter." });
+    }
+    if (currentPassword === newPassword) {
+      return response.status(400).json({ error: "Password baru harus berbeda dari password lama." });
+    }
+
+    const profile = await findUserById(userId);
+    if (!profile) {
+      return response.status(404).json({ error: "Pengguna tidak ditemukan." });
+    }
+    if (!(await verifyPassword(currentPassword, profile.password_hash))) {
+      return response.status(401).json({ error: "Password lama tidak sesuai." });
+    }
+
+    await pool.execute(
+      "UPDATE users SET password = ? WHERE id_user = ?",
+      [hashPassword(newPassword), userId],
+    );
+    return response.json({ message: "Password berhasil diperbarui." });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 function mapFavoriteRow(row) {
   return {

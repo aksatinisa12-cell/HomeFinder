@@ -24,6 +24,8 @@ import {
   toEstateDetail,
 } from '../utils/estateData';
 import { formatRupiah } from '../utils/format';
+import { getNearestBangkaLandmarks } from '../utils/bangkaLandmarks';
+import { parseBangkaAreaGeometry } from '../utils/spatial';
 import { useAuth } from '../context/AuthContext';
 import { LeafletMap } from '../components/LeafletMap';
 
@@ -163,6 +165,8 @@ export function EstateDetailPage({
     estate.city && !estate.address.toLocaleLowerCase('id').includes(estate.city.toLocaleLowerCase('id'))
       ? `${estate.address}, ${estate.city}`
       : estate.address;
+  const nearbyLandmarks = getNearestBangkaLandmarks(estate.latitude, estate.longitude);
+  const hasAreaGeometry = parseBangkaAreaGeometry(estate.area_sekitar_geojson) !== null;
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-10 space-y-8">
@@ -390,7 +394,7 @@ export function EstateDetailPage({
         <section className="lg:col-span-7 space-y-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-display text-2xl font-bold text-[#4A3025]">
-              Lokasi pada Peta
+              Peta Area Sekitarnya
             </h2>
             <span className="text-xs font-mono-num text-[#8B634B]">
               Koordinat: {estate.latitude.toFixed(5)}, {estate.longitude.toFixed(5)}
@@ -400,9 +404,50 @@ export function EstateDetailPage({
             estates={[estate]}
             selectedEstateId={estate.id}
             onSelectEstateDetail={onViewDetail}
-            heightClass="h-[360px]"
-            zoom={15}
+            landmarks={nearbyLandmarks}
+            radiusRings={[1000, 3000]}
+            heightClass="h-[400px]"
+            zoom={12}
+            selectedZoom={12}
           />
+          {!hasAreaGeometry && (
+            <p className="text-xs text-[#4A3025]/65">
+              Poligon area belum tersedia untuk perumahan ini. Radius dan landmark sekitar tetap ditampilkan.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-[#4A3025]/75">
+            {hasAreaGeometry && (
+              <span className="inline-flex items-center gap-2">
+                <span className="w-5 border-t-2 border-dashed border-[#674B36]" />
+                Batas area database
+              </span>
+            )}
+            <span className="inline-flex items-center gap-2">
+              <span className="h-0.5 w-5 bg-[#8B634B]" />
+              Radius 1 km
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="w-5 border-t-2 border-dashed border-[#B89578]" />
+              Radius 3 km
+            </span>
+            <span className="text-[#4A3025]/60">Jarak landmark merupakan estimasi garis lurus.</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {nearbyLandmarks.map((landmark) => (
+              <div
+                key={landmark.id}
+                className="flex items-start justify-between gap-3 rounded-lg border border-[#E6D5C3] bg-white px-3 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-[#4A3025]">{landmark.name}</p>
+                  <p className="mt-0.5 text-[11px] text-[#8B634B]">{landmark.category}</p>
+                </div>
+                <span className="shrink-0 text-xs font-semibold tabular-nums text-[#4A3025]/75">
+                  ± {landmark.distanceKm.toFixed(1)} km
+                </span>
+              </div>
+            ))}
+          </div>
         </section>
       </div>
     </div>

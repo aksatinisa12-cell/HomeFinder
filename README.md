@@ -32,6 +32,8 @@ npm run dev
 
 Buka alamat Vite yang ditampilkan (biasanya `http://localhost:5173`). API berjalan di `http://localhost:4000`; Vite meneruskan permintaan `/api` ke API tersebut.
 
+Pengunjung baru membuka Welcome Page di `/` untuk masuk atau mendaftar. Tautan “Lihat dulu sebagai Tamu” menuju Beranda (`/#/beranda`); sesi yang masih aktif saat membuka `/` akan langsung diarahkan ke Beranda. Keluar menghapus sesi dan mengembalikan pengunjung ke Welcome Page.
+
 ## Pencarian dan peta Pulau Bangka
 
 Halaman Cari Perumahan dan Peta Perumahan mengambil data katalog melalui `/homefinder-api`, yang diteruskan Vite ke API `localhost:4000`. Endpoint daftar mengembalikan data perumahan beserta array `units` dan `fasilitas`, dengan pagination 100 per halaman; UI memuat semua halaman dan menormalkan kolom SQL sebelum ditampilkan. Filter mendukung kata kunci, lokasi, tipe/status unit, dan rentang harga. Koordinat yang kosong, tidak valid, atau di luar Pulau Bangka dilewati agar marker tidak salah posisi. Jika API gagal atau belum memiliki data di wilayah tersebut, halaman memakai data pratinjau yang ditandai sebagai contoh untuk Pangkalpinang, Sungailiat, Koba, dan Muntok. Peta dimulai dari sekitar Pangkalpinang.
@@ -44,6 +46,9 @@ Untuk UI HomeFinder di root proyek, jalankan `npx vite --host localhost --port 5
 - Filter tipe dan status unit, rentang harga, lokasi, dan kata kunci.
 - Kartu ringkasan harga awal dan unit, detail tipe rumah, fasilitas, lokasi peta, dan kontak developer.
 - API katalog dengan pagination dan endpoint detail perumahan beserta unit serta fasilitasnya.
+- Peta detail menampilkan radius 1 km/3 km dan landmark Bangka terdekat dengan estimasi jarak garis lurus; peta utama menyediakan toggle radius 2 km dari perumahan terpilih.
+- Batas area perumahan memakai GeoJSON dari kolom spasial `housing_estates.area_sekitar`; peta utama dapat menyaring perumahan yang berada dalam poligon tersebut.
+- Peta utama menyediakan pin lokasi perangkat/pilihan peta, status cakupan poligon, ringkasan tipe dan rentang harga, serta daftar 113 perumahan terurut menurut jarak.
 - Pendaftaran dan login tersimpan pada MySQL; kata sandi baru disimpan dalam bentuk hash.
 - Favorit dan inquiry terhubung ke akun pengguna dan disimpan pada tabel MySQL.
 - Inquiry memerlukan login karena kolom `inquiries.id_user` wajib diisi.

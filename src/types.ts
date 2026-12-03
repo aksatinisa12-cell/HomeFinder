@@ -55,6 +55,8 @@ export interface HousingEstate {
   description: string;
   latitude: number;
   longitude: number;
+  area_sekitar_geojson?: string | Record<string, unknown> | null;
+  lokasi_point_wkt?: string | null;
   image_url: string;
   is_featured: number;
   created_at: string;
@@ -101,4 +103,9 @@ export interface PlatformStats {
   developers: number;
   units: number;
   facilities: number;
+}
+
+export interface GeoPoint {
+  latitude: number;
+  longitude: number;
 }

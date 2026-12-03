@@ -1,9 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { Search, MapPin, ArrowRight, Phone, Mail, Building2 } from 'lucide-react';
-import { HousingEstate, PlatformStats } from '../types';
+import {
+  ArrowRight,
+  Heart,
+  Mail,
+  MapPin,
+  MessageSquareText,
+  Phone,
+  Search,
+  ShieldCheck,
+} from 'lucide-react';
+import { FavoriteItem, HousingEstate, Inquiry, PlatformStats } from '../types';
 import { apiFetch } from '../utils/api';
 import { EstateCard } from '../components/EstateCard';
+import { LocalHousingExplorer } from '../components/LocalHousingExplorer';
 import { PageRoute } from '../components/Navbar';
+import { useAuth } from '../context/AuthContext';
 
 interface HomePageProps {
   onNavigate: (page: PageRoute) => void;
@@ -12,11 +23,14 @@ interface HomePageProps {
 }
 
 export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageProps) {
+  const { user, loading: authLoading } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [stats, setStats] = useState<PlatformStats>({ estates: 6, developers: 4, units: 13, facilities: 16 });
   const [featured, setFeatured] = useState<HousingEstate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [heroImgError, setHeroImgError] = useState(false);
+  const [accountCounts, setAccountCounts] = useState({ favorites: 0, inquiries: 0 });
+  const [accountCountsLoading, setAccountCountsLoading] = useState(false);
+  const [accountCountsError, setAccountCountsError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -40,6 +54,42 @@ export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageP
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setAccountCounts({ favorites: 0, inquiries: 0 });
+      setAccountCountsLoading(false);
+      setAccountCountsError('');
+      return () => {
+        active = false;
+      };
+    }
+
+    setAccountCountsLoading(true);
+    setAccountCountsError('');
+    Promise.all([
+      apiFetch<FavoriteItem[]>('/api/favorites'),
+      apiFetch<Inquiry[]>('/api/inquiries'),
+    ])
+      .then(([favorites, inquiries]) => {
+        if (!active) return;
+        setAccountCounts({ favorites: favorites.length, inquiries: inquiries.length });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setAccountCountsError(
+          error instanceof Error ? error.message : 'Ringkasan akun belum dapat dimuat.',
+        );
+      })
+      .finally(() => {
+        if (active) setAccountCountsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSearchSubmit(searchQuery);
@@ -51,17 +101,29 @@ export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageP
       <section className="bg-[#F5EFE6] border-b border-[#E6D5C3]">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 lg:py-16">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
-            <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
+            <div className="lg:col-span-7 flex flex-col justify-center space-y-6">
               <div className="space-y-4">
                 <p className="text-sm font-medium text-[#8B634B]">
                   Sistem Informasi Geospasial Perumahan
                 </p>
                 <h1 className="font-display text-[clamp(2.25rem,4vw,3.5rem)] font-bold text-[#4A3025] leading-[1.12] tracking-tight text-balance">
-                  Temukan Rumah Impian Anda Bersama HomeFinder
+                  Temukan Hunian Ideal di Pulau Bangka
                 </h1>
                 <p className="text-base text-[#4A3025]/80 max-w-xl leading-relaxed">
-                  HomeFinder membantu Anda menjelajahi persebaran lokasi perumahan di berbagai kota secara interaktif, membandingkan tipe unit, memeriksa kelengkapan fasilitas, dan terhubung langsung dengan pengembang terpercaya.
+                  Jelajahi 113+ perumahan di Pangkalpinang, Sungailiat, Merawang, Balunijuk, Pagarawan, Muntok, Koba, dan Toboali. Bandingkan lokasi, tipe unit, harga, serta fasilitas sebelum menghubungi pengembang.
                 </p>
+              </div>
+
+              <div className="inline-flex w-fit items-center gap-3 rounded-xl border border-[#E6D5C3] bg-white px-4 py-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F5EFE6] text-[#8B634B]">
+                  <MapPin className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="font-display text-xl font-bold leading-tight text-[#4A3025]">
+                    {Math.max(stats.estates, 113)}+
+                  </p>
+                  <p className="text-xs text-[#4A3025]/70">Perumahan Terdaftar di Pulau Bangka</p>
+                </div>
               </div>
 
               <form onSubmit={handleSubmit} className="bg-white p-2 rounded-xl border border-[#E6D5C3] flex flex-col sm:flex-row gap-2">
@@ -105,23 +167,108 @@ export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageP
               </div>
             </div>
 
-            <div className="lg:col-span-6">
-              <div className="w-full h-72 sm:h-96 lg:h-full min-h-[340px] rounded-2xl overflow-hidden border border-[#E6D5C3] bg-[#E6D5C3]">
-                {!heroImgError ? (
-                  <img
-                    src="/src/assets/images/hero_modern_residence_1796052075630.jpg"
-                    alt="Kawasan hunian modern HomeFinder bernuansa tropis minimalis"
-                    referrerPolicy="no-referrer"
-                    onError={() => setHeroImgError(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#E6D5C3] to-[#F5EFE6] p-8 text-center">
-                    <Building2 className="w-12 h-12 text-[#8B634B] mb-3" />
-                    <p className="font-display text-xl font-semibold text-[#4A3025]">Hunian Pilihan HomeFinder</p>
+            <div className="lg:col-span-5">
+              {authLoading ? (
+                <div className="flex min-h-[360px] items-center justify-center rounded-2xl border border-[#E6D5C3] bg-white p-8 text-center text-sm text-[#4A3025]/70">
+                  Memeriksa sesi akun…
+                </div>
+              ) : user ? (
+                <section className="h-full min-h-[360px] rounded-2xl border border-[#E6D5C3] bg-white p-6 sm:p-8">
+                  <div className="flex items-start gap-3">
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#F5EFE6] text-[#8B634B]">
+                      <ShieldCheck className="h-6 w-6" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-[#8B634B]">
+                        Ringkasan Akun · {user.role === 'admin' ? 'Administrator' : 'Pengguna'}
+                      </p>
+                      <h2 className="mt-1 truncate font-display text-2xl font-bold text-[#4A3025]">
+                        Halo, {user.full_name}
+                      </h2>
+                      <p className="mt-1 truncate text-sm text-[#4A3025]/70">{user.email}</p>
+                    </div>
                   </div>
-                )}
-              </div>
+
+                  <div className="mt-6 grid grid-cols-2 gap-3">
+                    <div className="rounded-xl border border-[#E6D5C3] bg-[#F5EFE6]/55 p-4">
+                      <div className="flex items-center gap-2 text-xs font-medium text-[#8B634B]">
+                        <Heart className="h-4 w-4" />
+                        Favorit Saya
+                      </div>
+                      <p className="mt-2 font-display text-2xl font-bold tabular-nums text-[#4A3025]">
+                        {accountCountsLoading ? '…' : accountCounts.favorites}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E6D5C3] bg-[#F5EFE6]/55 p-4">
+                      <div className="flex items-center gap-2 text-xs font-medium text-[#8B634B]">
+                        <MessageSquareText className="h-4 w-4" />
+                        Inquiry
+                      </div>
+                      <p className="mt-2 font-display text-2xl font-bold tabular-nums text-[#4A3025]">
+                        {accountCountsLoading ? '…' : accountCounts.inquiries}
+                      </p>
+                    </div>
+                  </div>
+
+                  {accountCountsError && (
+                    <p role="alert" className="mt-3 text-xs text-red-700">{accountCountsError}</p>
+                  )}
+
+                  <div className="mt-6 grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('peta')}
+                      className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#8B634B] px-3 py-2.5 text-sm font-semibold text-[#8B634B] transition-colors hover:bg-[#F5EFE6]"
+                    >
+                      <MapPin className="h-4 w-4" />
+                      Peta Perumahan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('favorit')}
+                      className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#8B634B] px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#4A3025]"
+                    >
+                      <Heart className="h-4 w-4" />
+                      Favorit Saya
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <section className="flex h-full min-h-[360px] flex-col justify-between rounded-2xl border border-[#E6D5C3] bg-white p-6 sm:p-8">
+                  <div>
+                    <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F5EFE6] text-[#8B634B]">
+                      <MapPin className="h-6 w-6" />
+                    </span>
+                    <p className="mt-5 text-xs font-semibold uppercase tracking-wide text-[#8B634B]">
+                      Jelajahi sebagai tamu
+                    </p>
+                    <h2 className="mt-2 font-display text-2xl font-bold text-[#4A3025]">
+                      Mulai dari area yang Anda kenal
+                    </h2>
+                    <p className="mt-2 text-sm leading-6 text-[#4A3025]/70">
+                      Lihat lokasi perumahan, bandingkan tipe unit, dan jelajahi peta Pulau Bangka tanpa perlu masuk.
+                    </p>
+                  </div>
+                  <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('peta')}
+                      className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#8B634B] px-4 py-3 text-sm font-semibold text-[#8B634B] transition-colors hover:bg-[#F5EFE6]"
+                    >
+                      <MapPin className="h-4 w-4" />
+                      Buka Peta
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('welcome')}
+                      className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#8B634B] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#4A3025]"
+                    >
+                      Masuk atau Daftar
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </section>
+              )}
             </div>
           </div>
 
@@ -146,6 +293,8 @@ export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageP
           </div>
         </div>
       </section>
+
+      <LocalHousingExplorer onViewDetail={onViewDetail} />
 
       {/* Daftar Rekomendasi Perumahan */}
       <section className="py-14 lg:py-16 bg-[#F5EFE6]">

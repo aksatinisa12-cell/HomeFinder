@@ -121,10 +121,23 @@ function normalizeFacility(value: unknown, estateId: number, index: number): Fac
   };
 }
 
+function getEstateCoordinates(value: UnknownRecord): { latitude: number; longitude: number } | null {
+  const coordinates = normalizeBangkaCoordinates(value.latitude, value.longitude);
+  if (coordinates) return coordinates;
+
+  const pointWkt = asText(value.lokasi_point_wkt);
+  const match = pointWkt.match(
+    /^POINT\s*\(\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s+([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*\)$/i,
+  );
+  return match
+    ? normalizeBangkaCoordinates(Number(match[2]), Number(match[1]))
+    : null;
+}
+
 function normalizeEstate(value: unknown): HousingEstate | null {
   if (!isRecord(value)) return null;
   const id = asNumber(value.id, value.id_perumahan);
-  const coordinates = normalizeBangkaCoordinates(value.latitude, value.longitude);
+  const coordinates = getEstateCoordinates(value);
   const name = asText(value.name, value.nama_perumahan);
   if (id === undefined || !coordinates || !name) return null;
   const { latitude, longitude } = coordinates;
@@ -185,6 +198,11 @@ function normalizeEstate(value: unknown): HousingEstate | null {
     description: asText(value.description, value.deskripsi),
     latitude,
     longitude,
+    area_sekitar_geojson:
+      typeof value.area_sekitar_geojson === 'string' || isRecord(value.area_sekitar_geojson)
+        ? value.area_sekitar_geojson
+        : null,
+    lokasi_point_wkt: asText(value.lokasi_point_wkt) || null,
     image_url: asText(value.image_url, value.foto),
     is_featured: asNumber(value.is_featured) ?? 0,
     created_at: asText(value.created_at),

@@ -12,9 +12,12 @@ interface AuthContextValue {
     password: string;
     phone: string;
   }) => Promise<User>;
+  updateUser: (user: User, token?: string) => void;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
+
+const USER_KEY = 'homefinder_auth_user';
 
 type ApiUser = Partial<User> & {
   id_user?: number;
@@ -44,17 +47,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const setAuthUser = useCallback((nextUser: User | null) => {
+    setUser(nextUser);
+    try {
+      if (nextUser) {
+        localStorage.setItem(USER_KEY, JSON.stringify(nextUser));
+      } else {
+        localStorage.removeItem(USER_KEY);
+      }
+    } catch {
+      // Session state remains available in memory when local storage is restricted.
+    }
+  }, []);
+
+  const updateUser = useCallback((nextUser: User, token?: string) => {
+    if (token) setStoredToken(token);
+    setAuthUser(nextUser);
+  }, [setAuthUser]);
+
   const refreshUser = useCallback(async () => {
+    if (!getStoredToken()) {
+      setAuthUser(null);
+      setLoading(false);
+      return;
+    }
+
     try {
       const res = await apiFetch<{ user: ApiUser }>('/api/auth/me');
-      setUser(normalizeApiUser(res.user));
+      setAuthUser(normalizeApiUser(res.user));
     } catch {
       setStoredToken(null);
-      setUser(null);
+      setAuthUser(null);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setAuthUser]);
 
   useEffect(() => {
     refreshUser();
@@ -62,13 +89,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = async (email: string, password: string): Promise<User> => {
     try {
-      const res = await apiFetch<{ token: string; user: ApiUser }>('/api/auth/login', {
+      const res = await apiFetch<{ token: string; user: ApiUser }>('/api/login', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
       setStoredToken(res.token);
       const publicUser = normalizeApiUser(res.user);
-      setUser(publicUser);
+      setAuthUser(publicUser);
       return publicUser;
     } catch (error) {
       if (!isUnreachableError(error)) {
@@ -85,13 +112,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     phone: string;
   }): Promise<User> => {
     try {
-      const res = await apiFetch<{ token: string; user: ApiUser }>('/api/auth/register', {
+      const res = await apiFetch<{ token: string; user: ApiUser }>('/api/register', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
       setStoredToken(res.token);
       const publicUser = normalizeApiUser(res.user);
-      setUser(publicUser);
+      setAuthUser(publicUser);
       return publicUser;
     } catch (error) {
       if (!isUnreachableError(error)) {
@@ -108,11 +135,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Local session state is cleared even if the server is unreachable.
     }
     setStoredToken(null);
-    setUser(null);
+    setAuthUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, login, register, updateUser, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import { Heart, House, LogOut, Menu, MessageSquareText, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export type PageRoute =
+  | 'welcome'
   | 'beranda'
   | 'cari'
   | 'peta'
@@ -12,6 +13,7 @@ export type PageRoute =
   | 'detail'
   | 'favorit'
   | 'pertanyaan'
+  | 'profil'
   | 'admin';
 
 interface NavbarProps {
@@ -31,7 +33,7 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
   const handleLogout = async () => {
     setMobileOpen(false);
     await logout();
-    onNavigate('beranda');
+    onNavigate('welcome');
   };
 
   const linkClass = (page: PageRoute) =>
@@ -41,6 +43,8 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
         : 'text-[#4A3025]/75 border-transparent hover:text-[#8B634B] hover:border-[#B89578]'
     }`;
 
+  const roleLabel = user?.role === 'admin' ? 'Administrator' : 'Pengguna';
+
   return (
     <header className="sticky top-0 z-40 bg-[#F5EFE6]/95 backdrop-blur-sm border-b border-[#E6D5C3]">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
@@ -48,39 +52,32 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
         <button
           type="button"
           onClick={() => handleNav('beranda')}
-          className="font-display text-2xl font-bold tracking-tight text-[#4A3025] hover:text-[#8B634B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-2 font-display text-2xl font-bold tracking-tight text-[#4A3025] transition-colors hover:text-[#8B634B] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          HomeFinder
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#8B634B] text-white">
+            <House className="h-5 w-5" />
+          </span>
+          <span>HomeFinder</span>
         </button>
 
         {/* Zona 2: Tautan Navigasi Satu Baris */}
-        <nav className="hidden lg:flex items-center gap-6">
+        <nav className="hidden xl:flex items-center gap-4">
           <button type="button" onClick={() => handleNav('beranda')} className={`${linkClass('beranda')} cursor-pointer`}>
             Beranda
-          </button>
-          <button type="button" onClick={() => handleNav('cari')} className={`${linkClass('cari')} cursor-pointer`}>
-            Cari Perumahan
           </button>
           <button type="button" onClick={() => handleNav('peta')} className={`${linkClass('peta')} cursor-pointer`}>
             Peta Perumahan
           </button>
-          <button type="button" onClick={() => handleNav('tentang')} className={`${linkClass('tentang')} cursor-pointer`}>
-            Tentang Kami
+          <button type="button" onClick={() => handleNav('cari')} className={`${linkClass('cari')} cursor-pointer`}>
+            Jelajah Area
           </button>
-          {user && user.role !== 'admin' && (
-            <button type="button" onClick={() => handleNav('favorit')} className={`${linkClass('favorit')} cursor-pointer`}>
-              Favorit Saya
-            </button>
-          )}
-          {user && user.role !== 'admin' && (
-            <button type="button" onClick={() => handleNav('pertanyaan')} className={`${linkClass('pertanyaan')} cursor-pointer`}>
-              Hubungi Pengembang
-            </button>
-          )}
+          <button type="button" onClick={() => handleNav('tentang')} className={`${linkClass('tentang')} cursor-pointer`}>
+            Tentang
+          </button>
         </nav>
 
         {/* Zona 3: Aksi Utama */}
-        <div className="hidden lg:flex items-center gap-4 shrink-0">
+        <div className="hidden xl:flex items-center gap-2 shrink-0">
           {!user ? (
             <>
               <button
@@ -93,38 +90,57 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
               <button
                 type="button"
                 onClick={() => handleNav('daftar')}
-                className="px-5 py-2.5 text-sm font-medium bg-[#8B634B] text-white rounded-lg hover:bg-[#4A3025] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-4 py-2.5 text-sm font-medium bg-[#8B634B] text-white rounded-lg hover:bg-[#4A3025] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Daftar
-              </button>
-            </>
-          ) : user.role === 'admin' ? (
-            <>
-              <button
-                type="button"
-                onClick={() => handleNav('admin')}
-                className="px-4 py-2 text-sm font-medium bg-[#8B634B] text-white rounded-lg hover:bg-[#4A3025] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Dashboard Admin
-              </button>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="text-sm font-medium text-[#4A3025]/80 hover:text-[#4A3025] transition-colors whitespace-nowrap shrink-0 px-2 py-2 cursor-pointer"
-              >
-                Keluar
+                Daftar Sekarang
               </button>
             </>
           ) : (
             <>
-              <span className="text-sm text-[#4A3025]/80 truncate max-w-[140px]">
-                {user.full_name}
-              </span>
+              <button
+                type="button"
+                onClick={() => handleNav('profil')}
+                aria-label="Buka profil pengguna"
+                className="inline-flex max-w-[150px] items-center gap-2 rounded-lg border border-[#E6D5C3] bg-white px-3 py-2 text-left transition hover:border-[#B89578] hover:bg-[#F5EFE6] cursor-pointer"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[#8B634B]" />
+                <span className="min-w-0">
+                  <span className="block truncate text-xs font-semibold text-[#4A3025]">{user.full_name}</span>
+                  <span className="block text-[10px] text-[#8B634B]">{roleLabel}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNav('favorit')}
+                className="inline-flex items-center gap-1.5 px-2 py-2 text-xs font-medium text-[#4A3025] transition-colors hover:text-[#8B634B] whitespace-nowrap cursor-pointer"
+              >
+                <Heart className="h-4 w-4" />
+                Favorit Saya
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNav('pertanyaan')}
+                className="inline-flex items-center gap-1.5 px-2 py-2 text-xs font-medium text-[#4A3025] transition-colors hover:text-[#8B634B] whitespace-nowrap cursor-pointer"
+              >
+                <MessageSquareText className="h-4 w-4" />
+                Riwayat Inquiry
+              </button>
+              {user.role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => handleNav('admin')}
+                  className="px-2 py-2 text-xs font-medium text-[#8B634B] hover:text-[#4A3025] whitespace-nowrap cursor-pointer"
+                >
+                  Admin
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleLogout}
-                className="px-4 py-2 text-sm font-medium border border-[#8B634B] text-[#8B634B] rounded-lg hover:bg-[#8B634B] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label="Keluar"
+                className="inline-flex items-center gap-1 px-2 py-2 text-xs font-medium text-[#4A3025]/80 transition-colors hover:text-[#4A3025] whitespace-nowrap shrink-0 cursor-pointer"
               >
+                <LogOut className="h-4 w-4" />
                 Keluar
               </button>
             </>
@@ -136,7 +152,7 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
           type="button"
           onClick={() => setMobileOpen(!mobileOpen)}
           aria-label={mobileOpen ? 'Tutup menu navigasi' : 'Buka menu navigasi'}
-          className="lg:hidden p-2.5 text-[#4A3025] hover:bg-[#E6D5C3]/60 rounded-lg transition-colors cursor-pointer"
+          className="xl:hidden p-2.5 text-[#4A3025] hover:bg-[#E6D5C3]/60 rounded-lg transition-colors cursor-pointer"
         >
           {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
@@ -144,7 +160,7 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
 
       {/* Laci Navigasi Seluler */}
       {mobileOpen && (
-        <div className="lg:hidden bg-[#F5EFE6] border-t border-[#E6D5C3] px-4 py-4 space-y-2">
+        <div className="xl:hidden bg-[#F5EFE6] border-t border-[#E6D5C3] px-4 py-4 space-y-2">
           <button
             type="button"
             onClick={() => handleNav('beranda')}
@@ -157,7 +173,7 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
             onClick={() => handleNav('cari')}
             className="block w-full text-left px-3 py-2.5 text-sm font-medium text-[#4A3025] hover:bg-[#E6D5C3]/50 rounded-lg"
           >
-            Cari Perumahan
+            Jelajah Area
           </button>
           <button
             type="button"
@@ -171,24 +187,24 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
             onClick={() => handleNav('tentang')}
             className="block w-full text-left px-3 py-2.5 text-sm font-medium text-[#4A3025] hover:bg-[#E6D5C3]/50 rounded-lg"
           >
-            Tentang Kami
+            Tentang
           </button>
 
-          {user && user.role !== 'admin' && (
+          {user && (
             <>
               <button
                 type="button"
                 onClick={() => handleNav('favorit')}
                 className="block w-full text-left px-3 py-2.5 text-sm font-medium text-[#4A3025] hover:bg-[#E6D5C3]/50 rounded-lg"
               >
-                Perumahan Favorit Saya
+                Favorit Saya
               </button>
               <button
                 type="button"
                 onClick={() => handleNav('pertanyaan')}
                 className="block w-full text-left px-3 py-2.5 text-sm font-medium text-[#4A3025] hover:bg-[#E6D5C3]/50 rounded-lg"
               >
-                Hubungi Pengembang
+                Riwayat Inquiry
               </button>
             </>
           )}
@@ -208,11 +224,20 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
                   onClick={() => handleNav('daftar')}
                   className="w-full py-2.5 text-sm font-medium bg-[#8B634B] text-white rounded-lg"
                 >
-                  Daftar
+                  Daftar Sekarang
                 </button>
               </>
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={() => handleNav('profil')}
+                  className="w-full rounded-lg border border-[#E6D5C3] bg-white px-3 py-2.5 text-left transition hover:border-[#B89578]"
+                >
+                  <p className="truncate text-sm font-semibold text-[#4A3025]">{user.full_name}</p>
+                  <p className="text-xs text-[#8B634B]">{roleLabel}</p>
+                  <span className="mt-1 inline-block text-xs font-semibold text-[#8B634B]">Lihat profil</span>
+                </button>
                 {user.role === 'admin' && (
                   <button
                     type="button"
@@ -227,7 +252,7 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
                   onClick={handleLogout}
                   className="w-full py-2.5 text-sm font-medium border border-[#8B634B] text-[#4A3025] rounded-lg"
                 >
-                  Keluar ({user.full_name})
+                  Keluar
                 </button>
               </>
             )}
