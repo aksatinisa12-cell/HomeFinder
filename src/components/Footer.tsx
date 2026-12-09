@@ -51,7 +51,7 @@ export function Footer({ onNavigate }: FooterProps) {
               <li>
                 <button
                   type="button"
-                  onClick={() => onNavigate('pertanyaan')}
+                  onClick={() => onNavigate('inquiry')}
                   className="text-[#B89578] hover:text-white underline underline-offset-4 transition-colors cursor-pointer"
                 >
                   Kirim Pertanyaan Sekarang

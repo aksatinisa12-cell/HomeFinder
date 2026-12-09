@@ -26,6 +26,7 @@ const VALID_PAGES: PageRoute[] = [
   'detail',
   'favorit',
   'pertanyaan',
+  'inquiry',
   'profil',
   'admin',
 ];
@@ -131,14 +132,14 @@ function HomeFinderApp() {
 
   const handleContactDeveloper = (estateId: number) => {
     setInquiryEstateId(estateId);
-    navigate(user ? 'pertanyaan' : 'masuk');
+    navigate(user ? 'inquiry' : 'masuk');
   };
 
   const handleAuthSuccess = (loggedUser: User) => {
     if (loggedUser.role === 'admin') {
       navigate('admin');
     } else if (inquiryEstateId !== null) {
-      navigate('pertanyaan');
+      navigate('inquiry');
     } else {
       navigate('beranda');
     }
@@ -212,7 +213,7 @@ function HomeFinderApp() {
           />
         )}
 
-        {currentPage === 'pertanyaan' && (
+        {(currentPage === 'pertanyaan' || currentPage === 'inquiry') && (
           <InquiryPage
             preselectedEstateId={inquiryEstateId}
             onRequireAuth={() => navigate('masuk')}

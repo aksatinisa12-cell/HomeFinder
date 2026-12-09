@@ -13,6 +13,7 @@ export type PageRoute =
   | 'detail'
   | 'favorit'
   | 'pertanyaan'
+  | 'inquiry'
   | 'profil'
   | 'admin';
 
@@ -119,7 +120,7 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
               </button>
               <button
                 type="button"
-                onClick={() => handleNav('pertanyaan')}
+                onClick={() => handleNav('inquiry')}
                 className="inline-flex items-center gap-1.5 px-2 py-2 text-xs font-medium text-[#4A3025] transition-colors hover:text-[#8B634B] whitespace-nowrap cursor-pointer"
               >
                 <MessageSquareText className="h-4 w-4" />
@@ -201,10 +202,17 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
               </button>
               <button
                 type="button"
-                onClick={() => handleNav('pertanyaan')}
+                onClick={() => handleNav('inquiry')}
                 className="block w-full text-left px-3 py-2.5 text-sm font-medium text-[#4A3025] hover:bg-[#E6D5C3]/50 rounded-lg"
               >
                 Riwayat Inquiry
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNav('profil')}
+                className="block w-full text-left px-3 py-2.5 text-sm font-medium text-[#4A3025] hover:bg-[#E6D5C3]/50 rounded-lg"
+              >
+                Profil Saya
               </button>
             </>
           )}
@@ -236,7 +244,7 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
                 >
                   <p className="truncate text-sm font-semibold text-[#4A3025]">{user.full_name}</p>
                   <p className="text-xs text-[#8B634B]">{roleLabel}</p>
-                  <span className="mt-1 inline-block text-xs font-semibold text-[#8B634B]">Lihat profil</span>
+                  <span className="mt-1 inline-block text-xs font-semibold text-[#8B634B]">Profil Saya</span>
                 </button>
                 {user.role === 'admin' && (
                   <button

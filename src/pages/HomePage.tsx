@@ -419,7 +419,7 @@ export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageP
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('pertanyaan')}
+                onClick={() => onNavigate('inquiry')}
                 className="px-5 py-3 text-sm font-semibold bg-[#8B634B] text-white rounded-lg hover:bg-[#4A3025] transition-colors whitespace-nowrap cursor-pointer"
               >
                 Hubungi Pengembang
