@@ -59,6 +59,7 @@ export interface HousingEstate {
   lokasi_point_wkt?: string | null;
   image_url: string;
   is_featured: number;
+  promo_label?: string;
   created_at: string;
   min_price?: number;
   max_price?: number;
@@ -96,6 +97,21 @@ export interface Inquiry {
   status: 'Menunggu' | 'Dibalas';
   admin_reply: string | null;
   created_at: string;
+}
+
+export interface SiteVisit {
+  id: number;
+  id_user: number;
+  id_perumahan: number;
+  tanggal_survei: string;
+  jam_survei: string;
+  catatan: string;
+  status: string;
+  created_at: string;
+  nama_perumahan: string;
+  alamat: string;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 export interface PlatformStats {

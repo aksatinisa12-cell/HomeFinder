@@ -13,6 +13,8 @@ import { FavoriteItem, HousingEstate, Inquiry, PlatformStats } from '../types';
 import { apiFetch } from '../utils/api';
 import { EstateCard } from '../components/EstateCard';
 import { LocalHousingExplorer } from '../components/LocalHousingExplorer';
+import { MortgagePreviewCard } from '../components/MortgagePreviewCard';
+import { normalizeBangkaEstates } from '../utils/estateData';
 import { PageRoute } from '../components/Navbar';
 import { useAuth } from '../context/AuthContext';
 
@@ -36,12 +38,12 @@ export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageP
     let active = true;
     Promise.all([
       apiFetch<PlatformStats>('/api/stats'),
-      apiFetch<HousingEstate[]>('/api/estates?featured=1'),
+      apiFetch<unknown>('/api/estates?region=bangka&limit=6'),
     ])
-      .then(([statsData, estatesData]) => {
+      .then(([statsData, estatesPayload]) => {
         if (!active) return;
         setStats(statsData);
-        setFeatured(estatesData.slice(0, 6));
+        setFeatured(normalizeBangkaEstates(estatesPayload).slice(0, 6));
       })
       .catch(() => {
         // Biarkan nilai bawaan jika gagal memuat
@@ -95,6 +97,10 @@ export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageP
     onSearchSubmit(searchQuery);
   };
 
+  const mortgagePreviewEstate =
+    featured.find((estate) => estate.units?.some((unit) => unit.price > 0)) ??
+    featured.find((estate) => Number.isFinite(estate.min_price));
+
   return (
     <div>
       {/* Bagian Hero */}
@@ -110,7 +116,7 @@ export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageP
                   Temukan Hunian Ideal di Pulau Bangka
                 </h1>
                 <p className="text-base text-[#4A3025]/80 max-w-xl leading-relaxed">
-                  Jelajahi 113+ perumahan di Pangkalpinang, Sungailiat, Merawang, Balunijuk, Pagarawan, Muntok, Koba, dan Toboali. Bandingkan lokasi, tipe unit, harga, serta fasilitas sebelum menghubungi pengembang.
+                  Jelajahi 113+ perumahan di Pangkalpinang, Sungailiat, Merawang, Balunijuk, dan Pagarawan. Bandingkan lokasi, tipe unit, harga, serta fasilitas sebelum menghubungi pengembang.
                 </p>
               </div>
 
@@ -291,6 +297,16 @@ export function HomePage({ onNavigate, onSearchSubmit, onViewDetail }: HomePageP
               <p className="font-display text-3xl font-bold text-[#8B634B] mt-1 tabular-nums">{stats.facilities}</p>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section className="bg-[#FFFEFC] py-8 sm:py-10">
+        <div className="mx-auto max-w-[1200px] px-4 sm:px-6">
+          <MortgagePreviewCard
+            estate={mortgagePreviewEstate}
+            onViewDetail={(estate) => onViewDetail(estate.id)}
+            onBrowseMap={() => onNavigate('peta')}
+          />
         </div>
       </section>
 

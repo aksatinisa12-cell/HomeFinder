@@ -10,6 +10,8 @@ Aplikasi pencarian perumahan dengan React, Vite, dan Tailwind CSS v4 di `fronten
 
 API akun dan interaksi memakai kolom skema aktif: `users.id_user/nama/email/password/no_hp/role`, `favorites.id_favorit/id_user/id_perumahan/tanggal_favorit`, dan `inquiries.id_inquiry/id_user/id_perumahan/pesan/tanggal_inquiry/status`. Beberapa file dump lama dalam repo memakai nama kolom berbeda; pastikan database yang dikonfigurasi untuk API memiliki skema aktif tersebut.
 
+Portal Mitra Pengembang memerlukan migrasi tambahan satu kali setelah skema aktif tersedia: jalankan [`backend/migrations/001_developer_portal.sql`](./backend/migrations/001_developer_portal.sql) pada `db_homefinder`. Migrasi menambahkan tautan akun nullable dan unik pada tabel `developers`, serta memastikan status inquiry dan survei menerima status tindak lanjut. Pengguna login otomatis memperoleh profil mitra baru saat membuka portal; admin juga dapat mengaitkan akun ke data developer yang sudah ada lewat Dashboard Admin → Pengembang → Tautan Akun Portal. Portal menampilkan daftar perumahan publik, tetapi pengubahan promo, listing baru, dan data prospek tetap dibatasi pada developer milik akun login.
+
 ## Menjalankan aplikasi
 
 Jalankan dua terminal dari folder proyek.

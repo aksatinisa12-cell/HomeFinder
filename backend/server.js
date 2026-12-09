@@ -168,6 +168,70 @@ function requireAdmin(request, response, next) {
   return next();
 }
 
+async function requireDeveloper(request, response, next) {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT id_developer, nama_developer
+       FROM developers WHERE id_user = ? LIMIT 1`,
+      [request.authUser.id],
+    );
+    if (rows.length === 0) {
+      return response.status(403).json({
+        error: "Akun ini belum ditautkan ke mitra pengembang. Minta administrator mengaitkan akun Anda.",
+      });
+    }
+    request.authDeveloper = {
+      id: Number(rows[0].id_developer),
+      name: String(rows[0].nama_developer || ""),
+    };
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function ensureMarketingDeveloper(user) {
+  const [existingRows] = await pool.execute(
+    "SELECT id_developer, nama_developer FROM developers WHERE id_user = ? LIMIT 1",
+    [user.id],
+  );
+  if (existingRows.length > 0) {
+    return {
+      id: Number(existingRows[0].id_developer),
+      name: String(existingRows[0].nama_developer || ""),
+    };
+  }
+
+  const name = String(user.full_name || "").trim();
+  const email = String(user.email || "").trim().toLowerCase();
+  const phone = String(user.phone || "").trim();
+  if (!name || !email || name.length > 100 || email.length > 100) {
+    throw Object.assign(new Error("Nama atau email akun tidak memenuhi batas data mitra."), {
+      status: 400,
+    });
+  }
+
+  try {
+    const [result] = await pool.execute(
+      `INSERT INTO developers (nama_developer, alamat, no_hp, email, id_user)
+       VALUES (?, NULL, ?, ?, ?)`,
+      [name, phone.length <= 20 ? phone || null : null, email, user.id],
+    );
+    return { id: Number(result.insertId), name };
+  } catch (error) {
+    if (error?.code !== "ER_DUP_ENTRY") throw error;
+    const [racedRows] = await pool.execute(
+      "SELECT id_developer, nama_developer FROM developers WHERE id_user = ? LIMIT 1",
+      [user.id],
+    );
+    if (racedRows.length === 0) throw error;
+    return {
+      id: Number(racedRows[0].id_developer),
+      name: String(racedRows[0].nama_developer || ""),
+    };
+  }
+}
+
 async function createUser({ full_name, email, passwordHash, phone }) {
   const [result] = await pool.execute(
     "INSERT INTO users (nama, email, password, no_hp) VALUES (?, ?, ?, ?)",
@@ -253,13 +317,20 @@ app.get("/api/estates", async (request, response, next) => {
       params.push(-3.6, -1.0, 104.7, 107.5);
     }
     if (q) {
-      where.push("(h.nama_perumahan LIKE ? OR h.alamat LIKE ? OR h.deskripsi LIKE ? OR d.nama_developer LIKE ?)");
-      const term = `%${String(q).replace(/[\\%_]/g, "\\$&")}%`;
-      params.push(term, term, term, term);
+      const tokens = String(q).trim().split(/\s+/).filter(Boolean);
+      for (const token of tokens) {
+        where.push("(h.nama_perumahan LIKE ? OR h.alamat LIKE ? OR h.deskripsi LIKE ? OR d.nama_developer LIKE ?)");
+        const term = `%${token.replace(/[\\%_]/g, "\\$&")}%`;
+        params.push(term, term, term, term);
+      }
     }
     if (location) {
-      where.push("h.alamat LIKE ?");
-      params.push(`%${String(location).replace(/[\\%_]/g, "\\$&")}%`);
+      const tokens = String(location).trim().split(/\s+/).filter(Boolean);
+      for (const token of tokens) {
+        where.push("(h.alamat LIKE ? OR h.nama_perumahan LIKE ?)");
+        const term = `%${token.replace(/[\\%_]/g, "\\$&")}%`;
+        params.push(term, term);
+      }
     }
     if (type) {
       const typeTerm = String(type).replace(/^tipe\s*/i, "");
@@ -305,6 +376,7 @@ app.get("/api/estates", async (request, response, next) => {
     const offset = (page - 1) * limit;
     const [rows] = await pool.execute(
       `SELECT h.id_perumahan, h.id_developer, h.nama_perumahan, h.alamat, h.latitude, h.longitude, h.deskripsi,
+        h.status_promo, h.is_featured,
         ST_AsGeoJSON(h.area_sekitar) AS area_sekitar_geojson,
         ST_AsText(h.lokasi_point) AS lokasi_point_wkt,
         d.nama_developer, d.no_hp AS no_hp_developer, d.email AS email_developer,
@@ -379,6 +451,7 @@ app.get("/api/estates/:id", async (request, response, next) => {
 
     const [rows] = await pool.execute(
       `SELECT h.id_perumahan, h.id_developer, h.nama_perumahan, h.alamat, h.latitude, h.longitude, h.deskripsi,
+        h.status_promo, h.is_featured,
         ST_AsGeoJSON(h.area_sekitar) AS area_sekitar_geojson,
         ST_AsText(h.lokasi_point) AS lokasi_point_wkt,
         d.nama_developer, d.no_hp AS no_hp_developer, d.email AS email_developer
@@ -399,7 +472,13 @@ app.get("/api/estates/:id", async (request, response, next) => {
       "SELECT id_fasilitas, nama_fasilitas, jenis_fasilitas, alamat FROM facilities WHERE id_perumahan = ? ORDER BY nama_fasilitas ASC",
       [id],
     );
-    response.json({ ...includeAreaPolygon(rows[0]), units, fasilitas: facilities });
+    response.json({
+      ...includeAreaPolygon(rows[0]),
+      units,
+      house_units: units,
+      facilities,
+      fasilitas: facilities,
+    });
   } catch (error) {
     next(error);
   }
@@ -870,6 +949,115 @@ app.get("/api/inquiries", requireAuthenticatedUser, async (request, response, ne
   }
 });
 
+app.post("/api/site-visits", requireAuthenticatedUser, async (request, response, next) => {
+  try {
+    const submittedUserId = positiveId(request.body?.id_user);
+    if (!submittedUserId || submittedUserId !== request.authUser.id) {
+      return response.status(403).json({ error: "Pengajuan survei harus menggunakan akun yang sedang masuk." });
+    }
+    const estateId = positiveId(request.body?.id_perumahan ?? request.body?.estate_id);
+    const date = typeof request.body?.tanggal_survei === "string" ? request.body.tanggal_survei.trim() : "";
+    const time = typeof request.body?.jam_survei === "string" ? request.body.jam_survei.trim() : "";
+    const note = typeof request.body?.catatan === "string" ? request.body.catatan.trim() : "";
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
+    const validDate = parsedDate && !Number.isNaN(parsedDate.getTime()) &&
+      parsedDate.toISOString().slice(0, 10) === date;
+    if (!estateId || !validDate || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+      return response.status(400).json({ error: "Perumahan, tanggal survei, atau jam kunjungan tidak valid." });
+    }
+    if (note.length > 2000) {
+      return response.status(400).json({ error: "Catatan tambahan maksimal 2.000 karakter." });
+    }
+
+    const [estateRows] = await pool.execute(
+      "SELECT id_perumahan FROM housing_estates WHERE id_perumahan = ? LIMIT 1",
+      [estateId],
+    );
+    if (estateRows.length === 0) {
+      return response.status(404).json({ error: "Perumahan tidak ditemukan." });
+    }
+
+    const [insertResult] = await pool.execute(
+      "INSERT INTO site_visits (id_user, id_perumahan, tanggal_survei, jam_survei, catatan) VALUES (?, ?, ?, ?, ?)",
+      [request.authUser.id, estateId, date, time, note || null],
+    );
+    const [visitRows] = await pool.execute(
+      `SELECT sv.id_visit AS id, sv.id_user, sv.id_perumahan,
+        DATE_FORMAT(sv.tanggal_survei, '%Y-%m-%d') AS tanggal_survei,
+        sv.jam_survei, sv.catatan, sv.status, sv.created_at,
+        h.nama_perumahan, h.alamat, h.latitude, h.longitude
+       FROM site_visits sv
+       JOIN housing_estates h ON h.id_perumahan = sv.id_perumahan
+       WHERE sv.id_visit = ? AND sv.id_user = ? LIMIT 1`,
+      [insertResult.insertId, request.authUser.id],
+    );
+    if (visitRows.length === 0) {
+      throw new Error("Jadwal survei tersimpan tetapi tidak dapat dimuat kembali.");
+    }
+
+    const row = visitRows[0];
+    return response.status(201).json({
+      message: "Jadwal survei berhasil diajukan.",
+      visit: {
+        id: Number(row.id),
+        id_user: Number(row.id_user),
+        id_perumahan: Number(row.id_perumahan),
+        tanggal_survei: String(row.tanggal_survei),
+        jam_survei: String(row.jam_survei),
+        catatan: String(row.catatan || ""),
+        status: String(row.status || "Menunggu Konfirmasi"),
+        created_at: row.created_at ? String(row.created_at) : "",
+        nama_perumahan: String(row.nama_perumahan || ""),
+        alamat: String(row.alamat || ""),
+        latitude: row.latitude === null ? null : Number(row.latitude),
+        longitude: row.longitude === null ? null : Number(row.longitude),
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/site-visits/user/:id", requireAuthenticatedUser, async (request, response, next) => {
+  const userId = positiveId(request.params.id);
+  if (!userId) {
+    return response.status(400).json({ error: "ID pengguna tidak valid." });
+  }
+  if (userId !== request.authUser.id) {
+    return response.status(403).json({ error: "Anda hanya dapat melihat jadwal survei akun sendiri." });
+  }
+
+  try {
+    const [rows] = await pool.execute(
+      `SELECT sv.id_visit AS id, sv.id_user, sv.id_perumahan,
+        DATE_FORMAT(sv.tanggal_survei, '%Y-%m-%d') AS tanggal_survei,
+        sv.jam_survei, sv.catatan, sv.status, sv.created_at,
+        h.nama_perumahan, h.alamat, h.latitude, h.longitude
+       FROM site_visits sv
+       JOIN housing_estates h ON h.id_perumahan = sv.id_perumahan
+       WHERE sv.id_user = ?
+       ORDER BY sv.tanggal_survei DESC, sv.jam_survei DESC, sv.id_visit DESC`,
+      [userId],
+    );
+    return response.json(rows.map((row) => ({
+      id: Number(row.id),
+      id_user: Number(row.id_user),
+      id_perumahan: Number(row.id_perumahan),
+      tanggal_survei: String(row.tanggal_survei),
+      jam_survei: String(row.jam_survei),
+      catatan: String(row.catatan || ""),
+      status: String(row.status || "Menunggu Konfirmasi"),
+      created_at: row.created_at ? String(row.created_at) : "",
+      nama_perumahan: String(row.nama_perumahan || ""),
+      alamat: String(row.alamat || ""),
+      latitude: row.latitude === null ? null : Number(row.latitude),
+      longitude: row.longitude === null ? null : Number(row.longitude),
+    })));
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.get("/api/admin/inquiries", requireAuthenticatedUser, requireAdmin, async (_request, response, next) => {
   try {
     return response.json(await getInquiriesForUser(null, true));
@@ -938,15 +1126,625 @@ app.post("/api/inquiries", requireAuthenticatedUser, async (request, response, n
   }
 });
 
+app.get("/api/admin/developer-accounts", requireAuthenticatedUser, requireAdmin, async (_request, response, next) => {
+  try {
+    const [developers] = await pool.execute(
+      `SELECT d.id_developer AS id, d.nama_developer AS name, d.email,
+        d.id_user AS user_id, u.nama AS user_name, u.email AS user_email
+       FROM developers d
+       LEFT JOIN users u ON u.id_user = d.id_user
+       ORDER BY d.nama_developer ASC`,
+    );
+    const [users] = await pool.execute(
+      "SELECT id_user AS id, nama AS name, email, role FROM users ORDER BY nama ASC",
+    );
+    return response.json({ developers, users });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.put("/api/admin/developers/:id/account", requireAuthenticatedUser, requireAdmin, async (request, response, next) => {
+  const developerId = positiveId(request.params.id);
+  if (!developerId) {
+    return response.status(400).json({ error: "ID pengembang tidak valid." });
+  }
+  const userId = request.body?.id_user === null || request.body?.id_user === ""
+    ? null
+    : positiveId(request.body?.id_user);
+  if (request.body?.id_user !== null && request.body?.id_user !== "" && !userId) {
+    return response.status(400).json({ error: "ID akun pengguna tidak valid." });
+  }
+
+  try {
+    const [developerRows] = await pool.execute(
+      "SELECT id_developer FROM developers WHERE id_developer = ? LIMIT 1",
+      [developerId],
+    );
+    if (developerRows.length === 0) {
+      return response.status(404).json({ error: "Mitra pengembang tidak ditemukan." });
+    }
+    if (userId) {
+      const [userRows] = await pool.execute(
+        "SELECT id_user FROM users WHERE id_user = ? LIMIT 1",
+        [userId],
+      );
+      if (userRows.length === 0) {
+        return response.status(404).json({ error: "Akun pengguna tidak ditemukan." });
+      }
+    }
+    await pool.execute(
+      "UPDATE developers SET id_user = ? WHERE id_developer = ?",
+      [userId, developerId],
+    );
+    return response.json({ message: userId ? "Akun portal berhasil ditautkan." : "Tautan akun portal berhasil dilepas." });
+  } catch (error) {
+    if (error?.code === "ER_DUP_ENTRY") {
+      return response.status(409).json({ error: "Akun ini sudah ditautkan ke mitra pengembang lain." });
+    }
+    return next(error);
+  }
+});
+
+app.post("/api/developer/activate", requireAuthenticatedUser, async (request, response, next) => {
+  const user = request.authUser;
+  const name = String(user.full_name || "").trim();
+  const email = String(user.email || "").trim().toLowerCase();
+  const phone = String(user.phone || "").trim();
+
+  if (!name || name.length > 100 || !email || email.length > 100 || phone.length > 20) {
+    return response.status(400).json({
+      error: "Nama atau email akun tidak sesuai batas data mitra. Perbarui profil terlebih dahulu.",
+    });
+  }
+
+  try {
+    const [existingRows] = await pool.execute(
+      "SELECT id_developer, nama_developer FROM developers WHERE id_user = ? LIMIT 1",
+      [user.id],
+    );
+    if (existingRows.length > 0) {
+      return response.json({
+        message: "Akun Anda sudah aktif sebagai mitra pengembang.",
+        developer: {
+          id: Number(existingRows[0].id_developer),
+          name: String(existingRows[0].nama_developer || ""),
+        },
+      });
+    }
+
+    const [result] = await pool.execute(
+      `INSERT INTO developers (nama_developer, alamat, no_hp, email, id_user)
+       VALUES (?, NULL, ?, ?, ?)`,
+      [name, phone || null, email, user.id],
+    );
+    return response.status(201).json({
+      message: "Profil Mitra Pengembang berhasil diaktifkan.",
+      developer: { id: Number(result.insertId), name },
+    });
+  } catch (error) {
+    if (error?.code === "ER_DUP_ENTRY") {
+      try {
+        const [existingRows] = await pool.execute(
+          "SELECT id_developer, nama_developer FROM developers WHERE id_user = ? LIMIT 1",
+          [user.id],
+        );
+        if (existingRows.length > 0) {
+          return response.json({
+            message: "Akun Anda sudah aktif sebagai mitra pengembang.",
+            developer: {
+              id: Number(existingRows[0].id_developer),
+              name: String(existingRows[0].nama_developer || ""),
+            },
+          });
+        }
+      } catch (lookupError) {
+        return next(lookupError);
+      }
+    }
+    return next(error);
+  }
+});
+
+app.get("/api/developer/overview", requireAuthenticatedUser, requireDeveloper, async (request, response, next) => {
+  try {
+    const developerId = request.authDeveloper.id;
+    const [estateRows] = await pool.execute(
+      `SELECT h.id_perumahan, h.nama_perumahan, h.alamat, h.latitude, h.longitude,
+        h.deskripsi, h.status_promo, h.is_featured, d.id_developer,
+        d.nama_developer, d.no_hp AS no_hp_developer, d.email AS email_developer
+       FROM housing_estates h
+       JOIN developers d ON d.id_developer = h.id_developer
+       WHERE h.id_developer = ?
+       ORDER BY h.id_perumahan DESC`,
+      [developerId],
+    );
+    const estateIds = estateRows.map((row) => row.id_perumahan);
+    let units = [];
+    if (estateIds.length > 0) {
+      const placeholders = estateIds.map(() => "?").join(",");
+      const [unitRows] = await pool.execute(
+        `SELECT id_unit, id_perumahan, tipe_rumah, harga, luas_tanah,
+          luas_bangunan, jumlah_kamar, status_unit
+         FROM house_units WHERE id_perumahan IN (${placeholders}) ORDER BY harga ASC`,
+        estateIds,
+      );
+      units = unitRows;
+    }
+
+    const [inquiries] = await pool.execute(
+      `SELECT i.id_inquiry AS id, i.id_user, i.id_perumahan, i.pesan,
+        i.tanggal_inquiry, i.status, u.nama AS nama_pembeli, u.email AS email_pembeli,
+        u.no_hp AS no_hp_pembeli, h.nama_perumahan, h.alamat
+       FROM inquiries i
+       JOIN housing_estates h ON h.id_perumahan = i.id_perumahan
+       JOIN users u ON u.id_user = i.id_user
+       WHERE h.id_developer = ?
+       ORDER BY i.tanggal_inquiry DESC, i.id_inquiry DESC`,
+      [developerId],
+    );
+    const [siteVisits] = await pool.execute(
+      `SELECT sv.id_visit AS id, sv.id_user, sv.id_perumahan,
+        DATE_FORMAT(sv.tanggal_survei, '%Y-%m-%d') AS tanggal_survei,
+        sv.jam_survei, sv.catatan, sv.status, sv.created_at,
+        u.nama AS nama_pembeli, u.email AS email_pembeli, u.no_hp AS no_hp_pembeli,
+        h.nama_perumahan, h.alamat
+       FROM site_visits sv
+       JOIN housing_estates h ON h.id_perumahan = sv.id_perumahan
+       JOIN users u ON u.id_user = sv.id_user
+       WHERE h.id_developer = ?
+       ORDER BY sv.tanggal_survei DESC, sv.jam_survei DESC, sv.id_visit DESC`,
+      [developerId],
+    );
+
+    const unitsByEstate = new Map();
+    for (const unit of units) {
+      const group = unitsByEstate.get(Number(unit.id_perumahan)) || [];
+      group.push(unit);
+      unitsByEstate.set(Number(unit.id_perumahan), group);
+    }
+    const estates = estateRows.map((row) => ({
+      ...includeAreaPolygon(row),
+      id_perumahan: Number(row.id_perumahan),
+      id_developer: Number(row.id_developer),
+      units: unitsByEstate.get(Number(row.id_perumahan)) || [],
+    }));
+
+    return response.json({
+      developer: {
+        id: developerId,
+        name: request.authDeveloper.name,
+      },
+      summary: {
+        projects: estates.length,
+        units: units.length,
+        inquiries: inquiries.length,
+        site_visits: siteVisits.length,
+      },
+      estates,
+      inquiries,
+      site_visits: siteVisits,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+const DEVELOPER_PROMO_LABELS = new Set([
+  "Tersedia",
+  "Promo DP 0%",
+  "Unit Terbatas",
+  "Unggulan",
+  "Featured / Unggulan",
+]);
+
+function normalizeDeveloperPromo(value) {
+  const label = typeof value === "string" ? value.trim() : "";
+  if (!DEVELOPER_PROMO_LABELS.has(label)) return null;
+  return label === "Featured / Unggulan" ? "Unggulan" : label;
+}
+
+app.post("/api/developer/estates", requireAuthenticatedUser, requireDeveloper, async (request, response, next) => {
+  const body = request.body && typeof request.body === "object" ? request.body : {};
+  const name = typeof body.nama_perumahan === "string" ? body.nama_perumahan.trim() : "";
+  const area = typeof body.wilayah === "string" ? body.wilayah.trim() : "";
+  const address = typeof body.alamat === "string" ? body.alamat.trim() : "";
+  const latitude = Number(body.latitude);
+  const longitude = Number(body.longitude);
+  const typeName = typeof body.tipe_rumah === "string" ? body.tipe_rumah.trim() : "";
+  const price = Number(body.harga);
+  const promo = normalizeDeveloperPromo(body.status_promo);
+  const allowedAreas = new Set([
+    "Pangkalpinang", "Sungailiat", "Merawang", "Balunijuk", "Pagarawan",
+  ]);
+  if (!name || name.length > 150 || !allowedAreas.has(area) || !address ||
+      !Number.isFinite(latitude) || latitude < -3.6 || latitude > -1 ||
+      !Number.isFinite(longitude) || longitude < 104.7 || longitude > 107.5 ||
+      !typeName || typeName.length > 50 || !Number.isFinite(price) || price <= 0 ||
+      price > 1000000000000 || !promo) {
+    return response.status(400).json({ error: "Lengkapi nama, wilayah, alamat, koordinat Bangka, tipe unit, harga, dan status pemasaran yang valid." });
+  }
+
+  const fullAddress = address.toLocaleLowerCase("id").includes(area.toLocaleLowerCase("id"))
+    ? address
+    : `${address}, ${area}`;
+  const isFeatured = promo === "Unggulan" ? 1 : 0;
+  const polygonLatOffset = 0.005;
+  const polygonLngOffset = 0.006;
+  const defaultAreaWkt = `POLYGON((${longitude - polygonLngOffset} ${latitude - polygonLatOffset},${longitude + polygonLngOffset} ${latitude - polygonLatOffset},${longitude + polygonLngOffset} ${latitude + polygonLatOffset},${longitude - polygonLngOffset} ${latitude + polygonLatOffset},${longitude - polygonLngOffset} ${latitude - polygonLatOffset}))`;
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    const [estateResult] = await connection.execute(
+      `INSERT INTO housing_estates
+        (id_developer, nama_perumahan, alamat, latitude, longitude, deskripsi,
+         lokasi_point, area_sekitar, status_promo, is_featured)
+       VALUES (?, ?, ?, ?, ?, ?, ST_GeomFromText(?), ST_GeomFromText(?), ?, ?)`,
+      [
+        request.authDeveloper.id,
+        name,
+        fullAddress,
+        latitude,
+        longitude,
+        `Perumahan baru di wilayah ${area}.`,
+        `POINT(${longitude} ${latitude})`,
+        defaultAreaWkt,
+        promo,
+        isFeatured,
+      ],
+    );
+    await connection.execute(
+      `INSERT INTO house_units
+        (id_perumahan, tipe_rumah, harga, luas_tanah, luas_bangunan, jumlah_kamar, status_unit)
+       VALUES (?, ?, ?, 0, 0, 0, ?)`,
+      [estateResult.insertId, typeName, price, promo === "Unit Terbatas" ? "Terbatas" : "Tersedia"],
+    );
+    await connection.commit();
+    return response.status(201).json({
+      message: "Listing perumahan berhasil ditambahkan dan akan tampil pada peta publik.",
+      id_perumahan: Number(estateResult.insertId),
+    });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    return next(error);
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+app.put("/api/developer/estates/:id/promo", requireAuthenticatedUser, requireDeveloper, async (request, response, next) => {
+  const estateId = positiveId(request.params.id);
+  const promo = normalizeDeveloperPromo(request.body?.status_promo);
+  if (!estateId || !promo) {
+    return response.status(400).json({ error: "ID perumahan atau label pemasaran tidak valid." });
+  }
+  try {
+    const [result] = await pool.execute(
+      `UPDATE housing_estates
+       SET status_promo = ?, is_featured = ?
+       WHERE id_perumahan = ? AND id_developer = ?`,
+      [promo, promo === "Unggulan" ? 1 : 0, estateId, request.authDeveloper.id],
+    );
+    if (result.affectedRows === 0) {
+      const [rows] = await pool.execute(
+        "SELECT id_perumahan FROM housing_estates WHERE id_perumahan = ? AND id_developer = ? LIMIT 1",
+        [estateId, request.authDeveloper.id],
+      );
+      if (rows.length === 0) return response.status(404).json({ error: "Listing perumahan tidak ditemukan." });
+    }
+    return response.json({ message: "Status pemasaran berhasil diperbarui.", status_promo: promo });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.put("/api/developer/inquiries/:id", requireAuthenticatedUser, requireDeveloper, async (request, response, next) => {
+  const inquiryId = positiveId(request.params.id);
+  const status = request.body?.status;
+  if (!inquiryId || !["Dikonfirmasi", "Selesai"].includes(status)) {
+    return response.status(400).json({ error: "ID inquiry atau status tindak lanjut tidak valid." });
+  }
+  try {
+    const [result] = await pool.execute(
+      `UPDATE inquiries i
+       JOIN housing_estates h ON h.id_perumahan = i.id_perumahan
+       SET i.status = ?
+       WHERE i.id_inquiry = ? AND h.id_developer = ?`,
+      [status, inquiryId, request.authDeveloper.id],
+    );
+    if (result.affectedRows === 0) {
+      const [rows] = await pool.execute(
+        `SELECT i.id_inquiry FROM inquiries i
+         JOIN housing_estates h ON h.id_perumahan = i.id_perumahan
+         WHERE i.id_inquiry = ? AND h.id_developer = ? LIMIT 1`,
+        [inquiryId, request.authDeveloper.id],
+      );
+      if (rows.length === 0) return response.status(404).json({ error: "Inquiry tidak ditemukan." });
+    }
+    return response.json({ message: "Status inquiry berhasil diperbarui.", status });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.put("/api/developer/site-visits/:id", requireAuthenticatedUser, requireDeveloper, async (request, response, next) => {
+  const visitId = positiveId(request.params.id);
+  const status = request.body?.status;
+  if (!visitId || !["Dikonfirmasi", "Selesai"].includes(status)) {
+    return response.status(400).json({ error: "ID jadwal atau status tindak lanjut tidak valid." });
+  }
+  try {
+    const [result] = await pool.execute(
+      `UPDATE site_visits sv
+       JOIN housing_estates h ON h.id_perumahan = sv.id_perumahan
+       SET sv.status = ?
+       WHERE sv.id_visit = ? AND h.id_developer = ?`,
+      [status, visitId, request.authDeveloper.id],
+    );
+    if (result.affectedRows === 0) {
+      const [rows] = await pool.execute(
+        `SELECT sv.id_visit FROM site_visits sv
+         JOIN housing_estates h ON h.id_perumahan = sv.id_perumahan
+         WHERE sv.id_visit = ? AND h.id_developer = ? LIMIT 1`,
+        [visitId, request.authDeveloper.id],
+      );
+      if (rows.length === 0) return response.status(404).json({ error: "Jadwal survei tidak ditemukan." });
+    }
+    return response.json({ message: "Status jadwal survei berhasil diperbarui.", status });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/marketing/overview", requireAuthenticatedUser, async (request, response, next) => {
+  try {
+    const developer = await ensureMarketingDeveloper(request.authUser);
+    const [estates] = await pool.execute(
+      `SELECT h.id_perumahan, h.id_developer, h.nama_perumahan, h.alamat,
+        h.latitude, h.longitude, h.status_promo, h.is_featured,
+        (SELECT MIN(hu.harga) FROM house_units hu WHERE hu.id_perumahan = h.id_perumahan) AS harga_mulai,
+        (SELECT COUNT(*) FROM house_units hu WHERE hu.id_perumahan = h.id_perumahan) AS jumlah_unit,
+        (SELECT GROUP_CONCAT(DISTINCT hu.tipe_rumah ORDER BY hu.harga SEPARATOR ', ')
+         FROM house_units hu WHERE hu.id_perumahan = h.id_perumahan) AS tipe_rumah_list,
+        CASE WHEN h.id_developer = ? THEN 1 ELSE 0 END AS is_mine
+       FROM housing_estates h
+       ORDER BY h.id_perumahan DESC`,
+      [developer.id],
+    );
+    const [inquiries] = await pool.execute(
+      `SELECT i.id_inquiry AS id, i.pesan, i.status, i.tanggal_inquiry,
+        u.nama AS nama_pembeli, u.email AS email_pembeli,
+        h.id_perumahan, h.nama_perumahan
+       FROM inquiries i
+       JOIN housing_estates h ON h.id_perumahan = i.id_perumahan
+       JOIN users u ON u.id_user = i.id_user
+       WHERE h.id_developer = ?
+       ORDER BY i.tanggal_inquiry DESC, i.id_inquiry DESC`,
+      [developer.id],
+    );
+    const [siteVisits] = await pool.execute(
+      `SELECT sv.id_visit AS id, sv.tanggal_survei, sv.jam_survei,
+        sv.catatan, sv.status, u.nama AS nama_pembeli,
+        u.email AS email_pembeli, h.id_perumahan, h.nama_perumahan
+       FROM site_visits sv
+       JOIN housing_estates h ON h.id_perumahan = sv.id_perumahan
+       JOIN users u ON u.id_user = sv.id_user
+       WHERE h.id_developer = ?
+       ORDER BY sv.tanggal_survei DESC, sv.jam_survei DESC, sv.id_visit DESC`,
+      [developer.id],
+    );
+    const [[summary]] = await pool.query(
+      `SELECT COUNT(*) AS total_estates,
+        COALESCE(SUM(CASE WHEN status_promo IS NOT NULL AND status_promo <> 'Tersedia' THEN 1 ELSE 0 END), 0) AS active_promos
+       FROM housing_estates`,
+    );
+
+    return response.json({
+      developer,
+      summary: {
+        total_estates: Number(summary.total_estates || 0),
+        active_promos: Number(summary.active_promos || 0),
+        leads_and_visits: inquiries.length + siteVisits.length,
+      },
+      estates: estates.map((estate) => ({
+        ...estate,
+        id_perumahan: Number(estate.id_perumahan),
+        id_developer: estate.id_developer === null ? null : Number(estate.id_developer),
+        is_featured: Number(estate.is_featured || 0),
+        is_mine: Number(estate.is_mine) === 1,
+        harga_mulai: estate.harga_mulai === null ? null : Number(estate.harga_mulai),
+        jumlah_unit: Number(estate.jumlah_unit || 0),
+      })),
+      inquiries,
+      site_visits: siteVisits,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post("/api/marketing/estates", requireAuthenticatedUser, async (request, response, next) => {
+  const body = request.body && typeof request.body === "object" ? request.body : {};
+  const name = typeof body.nama_perumahan === "string" ? body.nama_perumahan.trim() : "";
+  const area = typeof body.wilayah === "string" ? body.wilayah.trim() : "";
+  const address = typeof body.alamat === "string" ? body.alamat.trim() : "";
+  const latitude = Number(body.latitude);
+  const longitude = Number(body.longitude);
+  const typeName = typeof body.tipe_rumah === "string" ? body.tipe_rumah.trim() : "";
+  const price = Number(body.harga);
+  const promo = normalizeDeveloperPromo(body.status_promo);
+  const allowedAreas = new Set([
+    "Pangkalpinang", "Sungailiat", "Merawang", "Balunijuk", "Pagarawan",
+  ]);
+  if (!name || name.length > 150 || !allowedAreas.has(area) || !address ||
+      !Number.isFinite(latitude) || latitude < -3.6 || latitude > -1 ||
+      !Number.isFinite(longitude) || longitude < 104.7 || longitude > 107.5 ||
+      !typeName || typeName.length > 50 || !Number.isFinite(price) || price <= 0 ||
+      price > 1000000000000 || !promo) {
+    return response.status(400).json({ error: "Lengkapi nama, wilayah, alamat, koordinat Bangka, tipe unit, harga, dan status pemasaran yang valid." });
+  }
+
+  try {
+    const developer = await ensureMarketingDeveloper(request.authUser);
+    const fullAddress = address.toLocaleLowerCase("id").includes(area.toLocaleLowerCase("id"))
+      ? address
+      : `${address}, ${area}`;
+    const polygonLatOffset = 0.005;
+    const polygonLngOffset = 0.006;
+    const areaWkt = `POLYGON((${longitude - polygonLngOffset} ${latitude - polygonLatOffset},${longitude + polygonLngOffset} ${latitude - polygonLatOffset},${longitude + polygonLngOffset} ${latitude + polygonLatOffset},${longitude - polygonLngOffset} ${latitude + polygonLatOffset},${longitude - polygonLngOffset} ${latitude - polygonLatOffset}))`;
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [estateResult] = await connection.execute(
+        `INSERT INTO housing_estates
+          (id_developer, nama_perumahan, alamat, latitude, longitude, deskripsi,
+           lokasi_point, area_sekitar, status_promo, is_featured)
+         VALUES (?, ?, ?, ?, ?, ?, ST_GeomFromText(?), ST_GeomFromText(?), ?, ?)`,
+        [
+          developer.id,
+          name,
+          fullAddress,
+          latitude,
+          longitude,
+          `Perumahan baru di wilayah ${area}.`,
+          `POINT(${longitude} ${latitude})`,
+          areaWkt,
+          promo,
+          promo === "Unggulan" ? 1 : 0,
+        ],
+      );
+      await connection.execute(
+        `INSERT INTO house_units
+          (id_perumahan, tipe_rumah, harga, status_unit)
+         VALUES (?, ?, ?, ?)`,
+        [estateResult.insertId, typeName, price, promo === "Unit Terbatas" ? "Terbatas" : "Tersedia"],
+      );
+      await connection.commit();
+      return response.status(201).json({
+        message: "Perumahan berhasil dipublikasikan ke peta.",
+        id_perumahan: Number(estateResult.insertId),
+      });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.put("/api/marketing/estates/:id/promo", requireAuthenticatedUser, async (request, response, next) => {
+  const estateId = positiveId(request.params.id);
+  const promo = normalizeDeveloperPromo(request.body?.status_promo);
+  if (!estateId || !promo) {
+    return response.status(400).json({ error: "ID perumahan atau label pemasaran tidak valid." });
+  }
+  try {
+    const developer = await ensureMarketingDeveloper(request.authUser);
+    const [result] = await pool.execute(
+      `UPDATE housing_estates SET status_promo = ?, is_featured = ?
+       WHERE id_perumahan = ? AND id_developer = ?`,
+      [promo, promo === "Unggulan" ? 1 : 0, estateId, developer.id],
+    );
+    if (result.affectedRows === 0) {
+      const [ownedRows] = await pool.execute(
+        "SELECT id_perumahan FROM housing_estates WHERE id_perumahan = ? AND id_developer = ? LIMIT 1",
+        [estateId, developer.id],
+      );
+      if (ownedRows.length === 0) {
+        return response.status(404).json({ error: "Perumahan tidak ditemukan atau bukan milik akun Anda." });
+      }
+    }
+    return response.json({ message: "Status pemasaran berhasil diperbarui.", status_promo: promo });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.put("/api/marketing/inquiries/:id", requireAuthenticatedUser, async (request, response, next) => {
+  const inquiryId = positiveId(request.params.id);
+  const status = request.body?.status;
+  if (!inquiryId || !["Dikonfirmasi", "Selesai"].includes(status)) {
+    return response.status(400).json({ error: "ID inquiry atau status tidak valid." });
+  }
+  try {
+    const developer = await ensureMarketingDeveloper(request.authUser);
+    const [result] = await pool.execute(
+      `UPDATE inquiries i
+       JOIN housing_estates h ON h.id_perumahan = i.id_perumahan
+       SET i.status = ?
+       WHERE i.id_inquiry = ? AND h.id_developer = ?`,
+      [status, inquiryId, developer.id],
+    );
+    if (result.affectedRows === 0) {
+      const [ownedRows] = await pool.execute(
+        `SELECT i.id_inquiry FROM inquiries i
+         JOIN housing_estates h ON h.id_perumahan = i.id_perumahan
+         WHERE i.id_inquiry = ? AND h.id_developer = ? LIMIT 1`,
+        [inquiryId, developer.id],
+      );
+      if (ownedRows.length === 0) {
+        return response.status(404).json({ error: "Inquiry tidak ditemukan atau bukan milik akun Anda." });
+      }
+    }
+    return response.json({ message: "Status inquiry berhasil diperbarui.", status });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.put("/api/marketing/site-visits/:id", requireAuthenticatedUser, async (request, response, next) => {
+  const visitId = positiveId(request.params.id);
+  const status = request.body?.status;
+  if (!visitId || !["Dikonfirmasi", "Selesai"].includes(status)) {
+    return response.status(400).json({ error: "ID jadwal survei atau status tidak valid." });
+  }
+  try {
+    const developer = await ensureMarketingDeveloper(request.authUser);
+    const [result] = await pool.execute(
+      `UPDATE site_visits sv
+       JOIN housing_estates h ON h.id_perumahan = sv.id_perumahan
+       SET sv.status = ?
+       WHERE sv.id_visit = ? AND h.id_developer = ?`,
+      [status, visitId, developer.id],
+    );
+    if (result.affectedRows === 0) {
+      const [ownedRows] = await pool.execute(
+        `SELECT sv.id_visit FROM site_visits sv
+         JOIN housing_estates h ON h.id_perumahan = sv.id_perumahan
+         WHERE sv.id_visit = ? AND h.id_developer = ? LIMIT 1`,
+        [visitId, developer.id],
+      );
+      if (ownedRows.length === 0) {
+        return response.status(404).json({ error: "Jadwal survei tidak ditemukan atau bukan milik akun Anda." });
+      }
+    }
+    return response.json({ message: "Status jadwal survei berhasil diperbarui.", status });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.use((_request, response) => {
   response.status(404).json({ error: "Endpoint tidak ditemukan." });
 });
 
 app.use((error, _request, response, _next) => {
   console.error("HomeFinder API error:", error);
-  const status = error.code === "ER_BAD_DB_ERROR" || error.code === "ECONNREFUSED" ? 503 : 500;
+  const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 500
+    ? error.status
+    : error.code === "ER_BAD_DB_ERROR" || error.code === "ECONNREFUSED"
+      ? 503
+      : 500;
   response.status(status).json({
-    error: status === 503 ? "Database belum dapat dihubungi. Periksa konfigurasi dan layanan MySQL." : "Terjadi kesalahan pada server.",
+    error: status < 500
+      ? error.message
+      : status === 503
+        ? "Database belum dapat dihubungi. Periksa konfigurasi dan layanan MySQL."
+        : "Terjadi kesalahan pada server.",
   });
 });
 

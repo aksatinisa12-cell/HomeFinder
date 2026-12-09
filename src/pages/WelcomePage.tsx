@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
   ArrowRight,
+  Building2,
   Eye,
   EyeOff,
   Heart,
@@ -15,6 +16,7 @@ import { User } from '../types';
 interface WelcomePageProps {
   onAuthenticated: (user: User) => void;
   onBrowseAsGuest: () => void;
+  onOpenDeveloperPortal: () => void;
 }
 
 const bangkaCities = [
@@ -23,12 +25,9 @@ const bangkaCities = [
   'Merawang',
   'Balunijuk',
   'Pagarawan',
-  'Muntok',
-  'Koba',
-  'Toboali',
 ];
 
-export function WelcomePage({ onAuthenticated, onBrowseAsGuest }: WelcomePageProps) {
+export function WelcomePage({ onAuthenticated, onBrowseAsGuest, onOpenDeveloperPortal }: WelcomePageProps) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState<'masuk' | 'daftar'>('masuk');
   const [fullName, setFullName] = useState('');
@@ -282,6 +281,15 @@ export function WelcomePage({ onAuthenticated, onBrowseAsGuest }: WelcomePagePro
                 className="text-xs font-medium text-[#8B634B] transition hover:text-[#4A3025]"
               >
                 Lihat dulu sebagai Tamu
+              </button>
+              <span className="mx-2 text-[#D8C1AC]">·</span>
+              <button
+                type="button"
+                onClick={onOpenDeveloperPortal}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#8B634B] transition hover:text-[#4A3025]"
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                Portal Mitra Pengembang
               </button>
             </div>
           </div>

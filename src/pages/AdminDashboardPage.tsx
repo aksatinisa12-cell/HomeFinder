@@ -19,6 +19,7 @@ import { Developer, HousingEstate, HouseUnit, Facility, User, Inquiry } from '..
 import { apiFetch } from '../utils/api';
 import { formatRupiah, formatTanggalIndonesia } from '../utils/format';
 import { useAuth } from '../context/AuthContext';
+import { DeveloperAccountLinkManager } from '../components/DeveloperAccountLinkManager';
 
 type AdminTab =
   | 'beranda'
@@ -486,26 +487,29 @@ export function AdminDashboardPage({ onExitAdmin, onLogoutDone }: AdminDashboard
 
           {/* Tabel Data Pengembang */}
           {activeTab === 'pengembang' && (
-            <DataTable
-              loading={loading}
-              headers={['Nama Pengembang', 'Telepon', 'Email', 'Alamat', 'Aksi']}
-              emptyText="Data pengembang tidak ditemukan."
-              rows={filteredData.developers.map((dev) => (
-                <tr key={dev.id} className="hover:bg-[#F5EFE6]/50">
-                  <td className="px-4 py-3 font-medium text-[#4A3025]">{dev.name}</td>
-                  <td className="px-4 py-3 tabular-nums text-[#4A3025]/80">{dev.phone}</td>
-                  <td className="px-4 py-3 text-[#4A3025]/80">{dev.email}</td>
-                  <td className="px-4 py-3 text-[#4A3025]/75 max-w-[220px] truncate">{dev.address}</td>
-                  <td className="px-4 py-3">
-                    <RowActions
-                      onView={() => openView(dev as unknown as Record<string, unknown>)}
-                      onEdit={() => openEdit(dev as unknown as Record<string, unknown>)}
-                      onDelete={() => openDelete(dev as unknown as Record<string, unknown>)}
-                    />
-                  </td>
-                </tr>
-              ))}
-            />
+            <>
+              <DeveloperAccountLinkManager />
+              <DataTable
+                loading={loading}
+                headers={['Nama Pengembang', 'Telepon', 'Email', 'Alamat', 'Aksi']}
+                emptyText="Data pengembang tidak ditemukan."
+                rows={filteredData.developers.map((dev) => (
+                  <tr key={dev.id} className="hover:bg-[#F5EFE6]/50">
+                    <td className="px-4 py-3 font-medium text-[#4A3025]">{dev.name}</td>
+                    <td className="px-4 py-3 tabular-nums text-[#4A3025]/80">{dev.phone}</td>
+                    <td className="px-4 py-3 text-[#4A3025]/80">{dev.email}</td>
+                    <td className="px-4 py-3 text-[#4A3025]/75 max-w-[220px] truncate">{dev.address}</td>
+                    <td className="px-4 py-3">
+                      <RowActions
+                        onView={() => openView(dev as unknown as Record<string, unknown>)}
+                        onEdit={() => openEdit(dev as unknown as Record<string, unknown>)}
+                        onDelete={() => openDelete(dev as unknown as Record<string, unknown>)}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              />
+            </>
           )}
 
           {/* Tabel Data Perumahan */}

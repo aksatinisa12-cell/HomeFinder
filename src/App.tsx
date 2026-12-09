@@ -13,6 +13,7 @@ import { AboutPage } from './pages/AboutPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { WelcomePage } from './pages/WelcomePage';
 import { ProfilePage } from './pages/ProfilePage';
+import { DeveloperDashboardPage } from './pages/DeveloperDashboardPage';
 import { HousingEstate, User } from './types';
 
 const VALID_PAGES: PageRoute[] = [
@@ -29,6 +30,7 @@ const VALID_PAGES: PageRoute[] = [
   'inquiry',
   'profil',
   'admin',
+  'pengembang',
 ];
 
 function parseRouteFromLocation(): { page: PageRoute; estateId: number | null } {
@@ -166,7 +168,11 @@ function HomeFinderApp() {
         )}
 
         {currentPage === 'welcome' && !authLoading && !user && (
-          <WelcomePage onAuthenticated={() => navigate('beranda')} onBrowseAsGuest={() => navigate('beranda')} />
+          <WelcomePage
+            onAuthenticated={() => navigate('beranda')}
+            onBrowseAsGuest={() => navigate('beranda')}
+            onOpenDeveloperPortal={() => navigate('pengembang')}
+          />
         )}
 
         {currentPage === 'beranda' && (
@@ -236,6 +242,8 @@ function HomeFinderApp() {
             onLogoutDone={() => navigate('welcome')}
           />
         )}
+
+        {currentPage === 'pengembang' && <DeveloperDashboardPage onNavigate={navigate} />}
       </div>
 
       {currentPage !== 'admin' && currentPage !== 'welcome' && <Footer onNavigate={navigate} />}

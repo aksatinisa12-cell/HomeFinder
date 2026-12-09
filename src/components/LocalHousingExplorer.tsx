@@ -12,7 +12,7 @@ interface LocalHousingExplorerProps {
 }
 
 const PANGKALPINANG_FALLBACK: GeoPoint = { latitude: -2.12, longitude: 106.125 };
-const COVERED_CITIES = 'Pangkalpinang, Sungailiat, Merawang, Balunijuk, Pagarawan, Muntok, Koba, Toboali';
+const COVERED_CITIES = 'Pangkalpinang, Sungailiat, Merawang, Balunijuk, Pagarawan';
 
 function getEstateUnitTypes(estate: HousingEstate): string[] {
   const unitTypes = estate.units?.map((unit) => unit.type_name).filter(Boolean) ?? [];

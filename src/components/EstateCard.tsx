@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MapPin, Home, CheckCircle2, AlertCircle, XCircle, ArrowRight } from 'lucide-react';
+import { MapPin, Home, CheckCircle2, AlertCircle, XCircle, ArrowRight, BadgeCheck } from 'lucide-react';
 import { HousingEstate } from '../types';
 import { formatRupiah } from '../utils/format';
 
@@ -20,10 +20,21 @@ export function EstateCard({ estate, onViewDetail }: EstateCardProps) {
       : status === 'Terbatas'
       ? 'text-[#B45309]'
       : 'text-[#991B1B]';
+  const promoLabel = estate.is_featured
+    ? 'Unggulan'
+    : estate.promo_label && estate.promo_label !== 'Tersedia'
+      ? estate.promo_label.replace('Featured / ', '')
+      : '';
 
   return (
     <article className="bg-white rounded-xl border border-[#E6D5C3] overflow-hidden flex flex-col transition-transform duration-200 hover:-translate-y-0.5">
       <div className="aspect-[4/3] w-full bg-[#E6D5C3] relative overflow-hidden">
+        {promoLabel && (
+          <span className="absolute left-3 top-3 z-10 inline-flex items-center gap-1 rounded-full bg-[#D4A64A] px-3 py-1.5 text-xs font-bold text-[#3F2B1D] shadow">
+            <BadgeCheck className="h-3.5 w-3.5" />
+            {promoLabel}
+          </span>
+        )}
         {!imgError && estate.image_url ? (
           <img
             src={estate.image_url}

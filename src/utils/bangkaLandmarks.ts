@@ -87,6 +87,13 @@ const BANGKA_LANDMARKS: Omit<BangkaLandmark, 'distanceKm'>[] = [
     latitude: -2.071,
     longitude: 106.103,
   },
+  {
+    id: 'bandara-depati-amir',
+    name: 'Bandara Depati Amir',
+    category: 'Bandara',
+    latitude: -2.1622,
+    longitude: 106.1391,
+  },
 ];
 
 export function getNearestBangkaLandmarks(

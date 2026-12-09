@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { FormEvent, useState, useEffect } from 'react';
 import {
   ArrowLeft,
   Heart,
@@ -15,8 +15,11 @@ import {
   Phone,
   Mail,
   Navigation,
+  CalendarDays,
+  Calculator,
+  Check,
 } from 'lucide-react';
-import { EstateDetail, HousingEstate } from '../types';
+import { EstateDetail, HousingEstate, SiteVisit } from '../types';
 import { apiFetch } from '../utils/api';
 import {
   getBangkaFallbackEstate,
@@ -28,6 +31,29 @@ import { getNearestBangkaLandmarks } from '../utils/bangkaLandmarks';
 import { parseBangkaAreaGeometry } from '../utils/spatial';
 import { useAuth } from '../context/AuthContext';
 import { LeafletMap } from '../components/LeafletMap';
+
+const VISIT_TIMES = ['09:00', '13:00', '15:30'];
+const MORTGAGE_TERMS = [5, 10, 15, 20];
+const PROFILE_PREFERENCES_PREFIX = 'homefinder_profile_preferences_';
+
+function getBudgetRange(userId: number | undefined): { label: string; min: number; max: number } | null {
+  if (!userId) return null;
+  try {
+    const raw = localStorage.getItem(`${PROFILE_PREFERENCES_PREFIX}${userId}`);
+    if (!raw) return null;
+    const preferences = JSON.parse(raw) as { budget?: unknown };
+    if (preferences.budget === '< Rp 200 Juta') return { label: '< Rp 200 Juta', min: 0, max: 200_000_000 };
+    if (preferences.budget === 'Rp 200 – 350 Juta') {
+      return { label: 'Rp 200 – 350 Juta', min: 200_000_000, max: 350_000_000 };
+    }
+    if (preferences.budget === '> Rp 350 Juta') {
+      return { label: '> Rp 350 Juta', min: 350_000_000, max: Number.POSITIVE_INFINITY };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 interface EstateDetailPageProps {
   estateId: number;
@@ -58,6 +84,17 @@ export function EstateDetailPage({
   const [favLoading, setFavLoading] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [imgError, setImgError] = useState(false);
+  const [selectedUnitId, setSelectedUnitId] = useState<number | null>(null);
+  const [mortgageType, setMortgageType] = useState<'flpp' | 'commercial'>('flpp');
+  const [downPaymentPercent, setDownPaymentPercent] = useState(20);
+  const [tenorYears, setTenorYears] = useState(20);
+  const [showVisitForm, setShowVisitForm] = useState(false);
+  const [visitDate, setVisitDate] = useState('');
+  const [visitTime, setVisitTime] = useState(VISIT_TIMES[0]);
+  const [visitNote, setVisitNote] = useState('');
+  const [visitSubmitting, setVisitSubmitting] = useState(false);
+  const [visitMessage, setVisitMessage] = useState('');
+  const [visitError, setVisitError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -70,6 +107,10 @@ export function EstateDetailPage({
     setDataNotice('');
     setFeedback('');
     setImgError(false);
+    setShowVisitForm(false);
+    setVisitMessage('');
+    setVisitError('');
+    setSelectedUnitId(null);
 
     const loadEstate = async () => {
       try {
@@ -165,8 +206,84 @@ export function EstateDetailPage({
     estate.city && !estate.address.toLocaleLowerCase('id').includes(estate.city.toLocaleLowerCase('id'))
       ? `${estate.address}, ${estate.city}`
       : estate.address;
-  const nearbyLandmarks = getNearestBangkaLandmarks(estate.latitude, estate.longitude);
+  const nearbyLandmarks = getNearestBangkaLandmarks(estate.latitude, estate.longitude, 50);
   const hasAreaGeometry = parseBangkaAreaGeometry(estate.area_sekitar_geojson) !== null;
+  const selectedUnit = estate.units.find((unit) => unit.id === selectedUnitId) ?? estate.units[0];
+  const annualInterestRate = mortgageType === 'flpp' ? 0.05 : 0.085;
+  const principal = selectedUnit
+    ? selectedUnit.price * (1 - downPaymentPercent / 100)
+    : 0;
+  const monthlyInterestRate = annualInterestRate / 12;
+  const numberOfPayments = tenorYears * 12;
+  const monthlyPayment = principal > 0
+    ? monthlyInterestRate === 0
+      ? principal / numberOfPayments
+      : (principal * monthlyInterestRate) /
+        (1 - (1 + monthlyInterestRate) ** -numberOfPayments)
+    : 0;
+  const budgetRange = getBudgetRange(user?.id);
+  const budgetMatches = Boolean(
+    selectedUnit &&
+      budgetRange &&
+      selectedUnit.price >= budgetRange.min &&
+      selectedUnit.price <= budgetRange.max,
+  );
+  const accessibilityCategories = [
+    'Kampus',
+    'Rumah sakit',
+    'Sekolah',
+    'Pasar',
+    'Pusat perbelanjaan',
+    'Bandara',
+  ];
+  const accessibilityLandmarks = accessibilityCategories
+    .map((category) => nearbyLandmarks.find((landmark) => landmark.category === category))
+    .filter((landmark): landmark is (typeof nearbyLandmarks)[number] => Boolean(landmark));
+  const accessibilityScore = accessibilityCategories.reduce((total, category) => {
+    const nearest = nearbyLandmarks
+      .filter((landmark) => landmark.category === category)
+      .reduce<number | null>(
+        (distance, landmark) => distance === null ? landmark.distanceKm : Math.min(distance, landmark.distanceKm),
+        null,
+      );
+    return total + (nearest === null ? 0 : (10 / accessibilityCategories.length) * Math.max(0, 1 - nearest / 15));
+  }, 0);
+  const accessibilityLabel = accessibilityScore >= 8
+    ? 'Sangat Strategis'
+    : accessibilityScore >= 6
+      ? 'Strategis'
+      : 'Cukup Strategis';
+
+  const handleVisitSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setVisitMessage('');
+    setVisitError('');
+    if (!user) {
+      onRequireAuth();
+      return;
+    }
+
+    setVisitSubmitting(true);
+    try {
+      const response = await apiFetch<{ message: string; visit: SiteVisit }>('/api/site-visits', {
+        method: 'POST',
+        body: JSON.stringify({
+          id_user: user.id,
+          id_perumahan: estate.id,
+          tanggal_survei: visitDate,
+          jam_survei: visitTime,
+          catatan: visitNote.trim(),
+        }),
+      });
+      setVisitMessage(`${response.message} Status: ${response.visit.status}.`);
+      setVisitNote('');
+      setShowVisitForm(false);
+    } catch (submitError) {
+      setVisitError(submitError instanceof Error ? submitError.message : 'Gagal mengajukan jadwal survei.');
+    } finally {
+      setVisitSubmitting(false);
+    }
+  };
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-10 space-y-8">
@@ -262,12 +379,12 @@ export function EstateDetailPage({
             </div>
           </div>
 
-          <div className="space-y-3 pt-4 border-t border-[#E6D5C3]/70">
+          <div className="grid gap-3 pt-4 border-t border-[#E6D5C3]/70 sm:grid-cols-2">
             <button
               type="button"
               onClick={handleToggleFavorite}
               disabled={favLoading}
-              className={`w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg border transition-colors cursor-pointer ${
+              className={`sm:col-span-2 w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg border transition-colors cursor-pointer ${
                 estate.is_favorite
                   ? 'bg-[#E6D5C3] border-[#8B634B] text-[#4A3025]'
                   : 'bg-white border-[#8B634B] text-[#8B634B] hover:bg-[#F5EFE6]'
@@ -285,9 +402,101 @@ export function EstateDetailPage({
               <MessageSquare className="w-4 h-4" />
               Hubungi Pengembang
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!user) {
+                  onRequireAuth();
+                  return;
+                }
+                setShowVisitForm((open) => !open);
+                setVisitError('');
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold border border-[#8B634B] text-[#8B634B] bg-white rounded-lg hover:bg-[#F5EFE6] transition-colors cursor-pointer"
+            >
+              <CalendarDays className="w-4 h-4" />
+              Jadwalkan Survei Lokasi
+            </button>
           </div>
         </div>
       </div>
+
+      {visitMessage && (
+        <div role="status" className="flex items-start gap-2 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
+          <Check className="mt-0.5 h-4 w-4 shrink-0" />
+          {visitMessage}
+        </div>
+      )}
+      {visitError && (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {visitError}
+        </div>
+      )}
+      {showVisitForm && (
+        <section className="rounded-2xl border border-[#E6D5C3] bg-white p-6 shadow-sm sm:p-7">
+          <div className="mb-5">
+            <h2 className="font-display text-xl font-bold text-[#4A3025]">Jadwalkan Survei Lokasi</h2>
+            <p className="mt-1 text-sm text-[#4A3025]/65">
+              Pilih waktu kunjungan. Pengajuan akan berstatus Menunggu Konfirmasi.
+            </p>
+          </div>
+          <form onSubmit={handleVisitSubmit} className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-1.5">
+              <label htmlFor="visit-date" className="text-sm font-semibold text-[#4A3025]">Tanggal Survei</label>
+              <input
+                id="visit-date"
+                type="date"
+                required
+                min={new Date().toISOString().slice(0, 10)}
+                value={visitDate}
+                onChange={(event) => setVisitDate(event.target.value)}
+                className="w-full rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/30 px-3.5 py-2.5 text-sm outline-none focus:border-[#8B634B]"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="visit-time" className="text-sm font-semibold text-[#4A3025]">Jam Kunjungan (WIB)</label>
+              <select
+                id="visit-time"
+                required
+                value={visitTime}
+                onChange={(event) => setVisitTime(event.target.value)}
+                className="w-full rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/30 px-3.5 py-2.5 text-sm outline-none focus:border-[#8B634B]"
+              >
+                {VISIT_TIMES.map((time) => <option key={time} value={time}>{time} WIB</option>)}
+              </select>
+            </div>
+            <div className="space-y-1.5 md:col-span-2">
+              <label htmlFor="visit-note" className="text-sm font-semibold text-[#4A3025]">Catatan Tambahan</label>
+              <textarea
+                id="visit-note"
+                rows={3}
+                maxLength={2000}
+                value={visitNote}
+                onChange={(event) => setVisitNote(event.target.value)}
+                placeholder="Tuliskan kebutuhan atau catatan untuk pengembang (opsional)"
+                className="w-full resize-y rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/30 px-3.5 py-2.5 text-sm outline-none focus:border-[#8B634B]"
+              />
+            </div>
+            <div className="flex flex-wrap gap-3 md:col-span-2">
+              <button
+                type="submit"
+                disabled={visitSubmitting}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#8B634B] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#4A3025] disabled:opacity-60"
+              >
+                <CalendarDays className="h-4 w-4" />
+                {visitSubmitting ? 'Mengirim Pengajuan…' : 'Ajukan Jadwal Survei'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowVisitForm(false)}
+                className="rounded-lg border border-[#E6D5C3] px-5 py-2.5 text-sm font-semibold text-[#4A3025] hover:bg-[#F5EFE6]"
+              >
+                Batal
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {/* Daftar Tipe Rumah */}
       <section className="space-y-4">
@@ -364,6 +573,118 @@ export function EstateDetailPage({
         )}
       </section>
 
+      <section className="space-y-5 rounded-2xl border border-[#E6D5C3] bg-white p-6 shadow-sm sm:p-7">
+        <div className="flex items-start gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F5EFE6] text-[#8B634B]">
+            <Calculator className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="font-display text-2xl font-bold text-[#4A3025]">Simulasi Cicilan KPR</h2>
+            <p className="mt-1 text-sm text-[#4A3025]/70">
+              Estimasi ilustratif berdasarkan harga tipe unit dan suku bunga yang dipilih.
+            </p>
+          </div>
+        </div>
+
+        {estate.units.length === 0 ? (
+          <p className="rounded-xl bg-[#F5EFE6]/60 p-4 text-sm text-[#4A3025]/75">
+            Simulasi belum tersedia karena tipe unit dan harga perumahan ini belum tercatat.
+          </p>
+        ) : (
+          <>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="mortgage-unit" className="text-sm font-semibold text-[#4A3025]">Tipe Unit</label>
+                <select
+                  id="mortgage-unit"
+                  value={selectedUnit?.id ?? ''}
+                  onChange={(event) => setSelectedUnitId(Number(event.target.value))}
+                  className="w-full rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/30 px-3.5 py-2.5 text-sm outline-none focus:border-[#8B634B]"
+                >
+                  {estate.units.map((unit) => (
+                    <option key={unit.id} value={unit.id}>
+                      {unit.type_name} — {formatRupiah(unit.price)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="mortgage-type" className="text-sm font-semibold text-[#4A3025]">Jenis KPR</label>
+                <select
+                  id="mortgage-type"
+                  value={mortgageType}
+                  onChange={(event) => setMortgageType(event.target.value as 'flpp' | 'commercial')}
+                  className="w-full rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/30 px-3.5 py-2.5 text-sm outline-none focus:border-[#8B634B]"
+                >
+                  <option value="flpp">Subsidi FLPP — 5% fixed</option>
+                  <option value="commercial">Komersial — 8,5%</option>
+                </select>
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <label htmlFor="mortgage-dp" className="text-sm font-semibold text-[#4A3025]">Uang Muka (DP)</label>
+                  <span className="text-sm font-bold tabular-nums text-[#8B634B]">{downPaymentPercent}%</span>
+                </div>
+                <input
+                  id="mortgage-dp"
+                  type="range"
+                  min="5"
+                  max="80"
+                  step="1"
+                  value={downPaymentPercent}
+                  onChange={(event) => setDownPaymentPercent(Number(event.target.value))}
+                  className="w-full accent-[#8B634B]"
+                />
+                <div className="flex justify-between text-xs text-[#4A3025]/55">
+                  <span>5%</span><span>{selectedUnit ? formatRupiah(selectedUnit.price * downPaymentPercent / 100) : '—'}</span><span>80%</span>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="mortgage-tenor" className="text-sm font-semibold text-[#4A3025]">Tenor</label>
+                <select
+                  id="mortgage-tenor"
+                  value={tenorYears}
+                  onChange={(event) => setTenorYears(Number(event.target.value))}
+                  className="w-full rounded-lg border border-[#E6D5C3] bg-[#F5EFE6]/30 px-3.5 py-2.5 text-sm outline-none focus:border-[#8B634B]"
+                >
+                  {MORTGAGE_TERMS.map((years) => <option key={years} value={years}>{years} tahun</option>)}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-[#E6D5C3] bg-[#F5EFE6]/55 p-4">
+                <p className="text-xs text-[#4A3025]/65">Estimasi Cicilan per Bulan</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-[#8B634B]">{formatRupiah(monthlyPayment)}</p>
+              </div>
+              <div className="rounded-xl border border-[#E6D5C3] bg-[#F5EFE6]/55 p-4">
+                <p className="text-xs text-[#4A3025]/65">Total Pinjaman Pokok</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-[#4A3025]">{formatRupiah(principal)}</p>
+              </div>
+              <div className={`rounded-xl border p-4 ${
+                !budgetRange
+                  ? 'border-[#E6D5C3] bg-white'
+                  : budgetMatches
+                    ? 'border-green-200 bg-green-50'
+                    : 'border-amber-200 bg-amber-50'
+              }`}>
+                <p className="text-xs text-[#4A3025]/65">Kecocokan Anggaran Profil</p>
+                <p className="mt-1 text-sm font-bold text-[#4A3025]">
+                  {!budgetRange
+                    ? 'Atur anggaran di halaman Profil'
+                    : budgetMatches
+                      ? `Sesuai (${budgetRange.label})`
+                      : `Di luar rentang ${budgetRange.label}`}
+                </p>
+              </div>
+            </div>
+            <p className="text-xs leading-5 text-[#4A3025]/55">
+              Estimasi memakai metode anuitas dengan bunga tetap sesuai simulasi; belum termasuk biaya administrasi, asuransi, pajak, dan ketentuan bank.
+            </p>
+          </>
+        )}
+      </section>
+
       {/* Daftar Fasilitas & Lokasi Peta */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <section className="lg:col-span-5 space-y-4">
@@ -410,6 +731,22 @@ export function EstateDetailPage({
             zoom={12}
             selectedZoom={12}
           />
+          <div className="rounded-xl border border-[#E6D5C3] bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#8B634B]">Skor Aksesibilitas Lokasi</p>
+                <p className="mt-1 font-display text-2xl font-bold text-[#4A3025]">
+                  {accessibilityScore.toFixed(1)} <span className="text-base font-medium text-[#4A3025]/55">/ 10</span>
+                </p>
+              </div>
+              <span className="rounded-full bg-[#F5EFE6] px-3 py-1.5 text-sm font-semibold text-[#8B634B]">
+                {accessibilityLabel}
+              </span>
+            </div>
+            <p className="mt-2 text-xs text-[#4A3025]/60">
+              Skor estimasi berbasis jarak garis lurus ke fasilitas dan landmark terdekat; bukan waktu tempuh.
+            </p>
+          </div>
           {!hasAreaGeometry && (
             <p className="text-xs text-[#4A3025]/65">
               Poligon area belum tersedia untuk perumahan ini. Radius dan landmark sekitar tetap ditampilkan.
@@ -433,7 +770,7 @@ export function EstateDetailPage({
             <span className="text-[#4A3025]/60">Jarak landmark merupakan estimasi garis lurus.</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {nearbyLandmarks.map((landmark) => (
+            {accessibilityLandmarks.map((landmark) => (
               <div
                 key={landmark.id}
                 className="flex items-start justify-between gap-3 rounded-lg border border-[#E6D5C3] bg-white px-3 py-2.5"

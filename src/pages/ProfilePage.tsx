@@ -1,6 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   ArrowRight,
+  CalendarDays,
   CheckCircle2,
   Heart,
   LogOut,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PageRoute } from '../components/Navbar';
-import { FavoriteItem, Inquiry, User } from '../types';
+import { FavoriteItem, Inquiry, SiteVisit, User } from '../types';
 import { apiFetch } from '../utils/api';
 import { formatTanggalIndonesia } from '../utils/format';
 
@@ -22,9 +23,6 @@ const BANGKA_AREAS = [
   'Merawang',
   'Balunijuk',
   'Pagarawan',
-  'Muntok',
-  'Koba',
-  'Toboali',
 ] as const;
 
 const HOME_TYPES = ['Semua Tipe', 'Tipe 36', 'Tipe 45', 'Tipe 60'] as const;
@@ -112,6 +110,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
   const [summary, setSummary] = useState({ favorites: 0, inquiries: 0 });
   const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
+  const [siteVisits, setSiteVisits] = useState<SiteVisit[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [activityError, setActivityError] = useState('');
@@ -137,9 +136,10 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
       setDisplayName(response.user.nama);
       setPreferences(readPreferences(userId));
 
-      const [favoritesResult, inquiriesResult] = await Promise.allSettled([
+      const [favoritesResult, inquiriesResult, visitsResult] = await Promise.allSettled([
         apiFetch<FavoriteItem[]>('/api/favorites'),
         apiFetch<Inquiry[]>('/api/inquiries'),
+        apiFetch<SiteVisit[]>(`/api/site-visits/user/${userId}`),
       ]);
       if (favoritesResult.status === 'fulfilled') {
         setFavorites(favoritesResult.value);
@@ -153,6 +153,15 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
           current
             ? `${current} Riwayat inquiry terbaru juga belum dapat dimuat.`
             : 'Riwayat inquiry terbaru belum dapat dimuat.',
+        );
+      }
+      if (visitsResult.status === 'fulfilled') {
+        setSiteVisits(visitsResult.value);
+      } else {
+        setActivityError((current) =>
+          current
+            ? `${current} Jadwal survei juga belum dapat dimuat.`
+            : 'Jadwal survei belum dapat dimuat.',
         );
       }
     } catch (error) {
@@ -438,6 +447,46 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     : `${summary.inquiries} inquiry terkirim`}
                 </p>
               </div>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-[#E6D5C3] bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-[#4A3025]">
+                  <MapPin className="h-4 w-4 text-[#8B634B]" />
+                  Jadwal Survei Lokasi Saya
+                </h3>
+                <span className="text-xs text-[#4A3025]/55">{siteVisits.length} jadwal</span>
+              </div>
+              {siteVisits.length === 0 ? (
+                <p className="text-sm text-[#4A3025]/65">Belum ada jadwal survei lokasi yang diajukan.</p>
+              ) : (
+                <ul className="space-y-3">
+                  {siteVisits.slice(0, 4).map((visit) => (
+                    <li key={visit.id} className="rounded-lg bg-[#F5EFE6]/55 p-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-[#4A3025]">
+                            {visit.nama_perumahan}
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-xs text-[#4A3025]/65">
+                            {visit.alamat || 'Alamat belum tersedia'}
+                          </p>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-[#E6D5C3]/70 px-2.5 py-1 text-[11px] font-semibold text-[#674B36]">
+                          {visit.status}
+                        </span>
+                      </div>
+                      <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-[#8B634B]">
+                        <CalendarDays className="h-3.5 w-3.5" />
+                        {formatTanggalIndonesia(visit.tanggal_survei)} · {visit.jam_survei} WIB
+                      </p>
+                      {visit.catatan && (
+                        <p className="mt-1 line-clamp-2 text-xs text-[#4A3025]/60">{visit.catatan}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2">

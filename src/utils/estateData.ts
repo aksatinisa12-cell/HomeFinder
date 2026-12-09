@@ -144,8 +144,9 @@ function normalizeEstate(value: unknown): HousingEstate | null {
 
   const address = asText(value.address, value.alamat);
   const city = getCity(asText(value.city, value.kota), address);
-  const units = Array.isArray(value.units)
-    ? value.units
+  const rawUnits = value.units ?? value.house_units;
+  const units = Array.isArray(rawUnits)
+    ? rawUnits
         .map((unit, index) => normalizeUnit(unit, id, index))
         .filter((unit): unit is HouseUnit => unit !== null)
     : [];
@@ -205,6 +206,7 @@ function normalizeEstate(value: unknown): HousingEstate | null {
     lokasi_point_wkt: asText(value.lokasi_point_wkt) || null,
     image_url: asText(value.image_url, value.foto),
     is_featured: asNumber(value.is_featured) ?? 0,
+    promo_label: asText(value.promo_label, value.status_promo),
     created_at: asText(value.created_at),
     min_price: minPrice,
     max_price: maxPrice,
@@ -263,8 +265,11 @@ export function getBangkaFallbackEstate(id: number): EstateDetail | null {
 }
 
 export function filterEstates(estates: HousingEstate[], filters: EstateFilters): HousingEstate[] {
-  const query = filters.q?.trim().toLocaleLowerCase('id');
-  const location = filters.location?.trim().toLocaleLowerCase('id');
+  const normalizeSearchText = (value: string) => value.toLocaleLowerCase('id').replace(/\s+/g, '');
+  const query = filters.q?.trim();
+  const location = filters.location?.trim();
+  const queryTokens = query?.split(/\s+/).filter(Boolean) ?? [];
+  const normalizedQuery = query ? normalizeSearchText(query) : '';
   const rawType = filters.type?.trim().toLocaleLowerCase('id');
   const type = rawType?.replace(/^tipe\s*/, '') || rawType;
   const minPrice = filters.minPrice ? Number(filters.minPrice) : undefined;
@@ -281,8 +286,19 @@ export function filterEstates(estates: HousingEstate[], filters: EstateFilters):
       ...(estate.units ?? []).map((unit) => unit.type_name),
       ...(estate.facilities ?? []).map((facility) => facility.name),
     ].join(' ').toLocaleLowerCase('id');
-    if (query && !searchable.includes(query)) return false;
-    if (location && !`${estate.city} ${estate.address}`.toLocaleLowerCase('id').includes(location)) return false;
+    const compactSearchable = normalizeSearchText(searchable);
+    if (
+      query &&
+      !compactSearchable.includes(normalizedQuery) &&
+      !queryTokens.every((token) => searchable.includes(token.toLocaleLowerCase('id')))
+    ) return false;
+    const searchableLocation = `${estate.city} ${estate.address}`.toLocaleLowerCase('id');
+    const compactLocation = normalizeSearchText(searchableLocation);
+    if (
+      location &&
+      !compactLocation.includes(normalizeSearchText(location)) &&
+      !location.split(/\s+/).filter(Boolean).every((token) => searchableLocation.includes(token.toLocaleLowerCase('id')))
+    ) return false;
     if (type && !`${estate.unit_types ?? ''} ${(estate.units ?? []).map((unit) => unit.type_name).join(' ')}`
       .toLocaleLowerCase('id').includes(type)) return false;
     if (minPrice !== undefined && (estate.max_price ?? estate.min_price ?? 0) < minPrice) return false;

@@ -12,6 +12,7 @@ import {
 import { GeoPoint, HousingEstate } from '../types';
 import { formatRupiah } from '../utils/format';
 import { LeafletMap } from '../components/LeafletMap';
+import { MortgagePreviewCard } from '../components/MortgagePreviewCard';
 import { filterEstates, getBangkaFallbackEstates } from '../utils/estateData';
 import { fetchBangkaEstates } from '../utils/estateApi';
 import { getNearestBangkaLandmarks } from '../utils/bangkaLandmarks';
@@ -202,6 +203,11 @@ export function MapPage({ onViewDetail }: MapPageProps) {
         .sort((left, right) => left.distanceKm - right.distanceKm),
     [estates, userLocation],
   );
+  const mortgagePreviewEstate = selectedEstate ??
+    rankedEstates.find(({ estate }) =>
+      estate.units?.some((unit) => unit.price > 0) || Number.isFinite(estate.min_price),
+    )?.estate ??
+    rankedEstates[0]?.estate;
   const nearbyEstates = selectedEstate
     ? rankedEstates.filter(({ estate }) =>
         selectedArea
@@ -546,6 +552,11 @@ export function MapPage({ onViewDetail }: MapPageProps) {
                       <p className="mt-1 line-clamp-1 text-xs text-[#4A3025]/65">
                         {estate.address || estate.city}
                       </p>
+                      {(estate.is_featured || (estate.promo_label && estate.promo_label !== 'Tersedia')) && (
+                        <span className="mt-1 inline-flex items-center rounded-full bg-[#F5E7C5] px-2 py-0.5 text-[10px] font-semibold text-[#725016]">
+                          {estate.is_featured ? 'Unggulan' : estate.promo_label?.replace('Featured / ', '')}
+                        </span>
+                      )}
                       <p className="mt-1 text-[11px] text-[#8B634B]">
                         {unitTypeCount} tipe unit · mulai {formatRupiah(estate.min_price)}
                       </p>
@@ -555,6 +566,11 @@ export function MapPage({ onViewDetail }: MapPageProps) {
               )}
             </div>
           </section>
+
+          <MortgagePreviewCard
+            estate={mortgagePreviewEstate}
+            onViewDetail={(estate) => onViewDetail(estate.id, estate)}
+          />
 
           {selectedEstate && (
             <section className="rounded-2xl border border-[#E6D5C3] bg-white p-4">

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Heart, House, LogOut, Menu, MessageSquareText, ShieldCheck, X } from 'lucide-react';
+import { Building2, Heart, House, LogOut, Menu, MessageSquareText, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export type PageRoute =
@@ -15,7 +15,8 @@ export type PageRoute =
   | 'pertanyaan'
   | 'inquiry'
   | 'profil'
-  | 'admin';
+  | 'admin'
+  | 'pengembang';
 
 interface NavbarProps {
   currentPage: PageRoute;
@@ -74,6 +75,9 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
           </button>
           <button type="button" onClick={() => handleNav('tentang')} className={`${linkClass('tentang')} cursor-pointer`}>
             Tentang
+          </button>
+          <button type="button" onClick={() => handleNav('pengembang')} className={`${linkClass('pengembang')} cursor-pointer`}>
+            Portal Pengembang
           </button>
         </nav>
 
@@ -189,6 +193,13 @@ export function Navbar({ currentPage, onNavigate }: NavbarProps) {
             className="block w-full text-left px-3 py-2.5 text-sm font-medium text-[#4A3025] hover:bg-[#E6D5C3]/50 rounded-lg"
           >
             Tentang
+          </button>
+          <button
+            type="button"
+            onClick={() => handleNav('pengembang')}
+            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-medium hover:bg-[#E6D5C3]/50 ${currentPage === 'pengembang' ? 'text-[#8B634B]' : 'text-[#4A3025]'}`}
+          >
+            <Building2 className="h-4 w-4" /> Portal Pengembang
           </button>
 
           {user && (
